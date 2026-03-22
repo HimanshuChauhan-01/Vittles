@@ -80,11 +80,37 @@ const RazorpayScreen = ({ route, navigation }) => {
               amount: "${amount}",
               currency: "${currency}",
               name: "Vittles",
-              description: "Food Order Payment",
+              description: "UPI Payment",
               order_id: "${orderId}",
               prefill: {
                 name: "${orderPayload.customerName}",
                 contact: "${phoneNumber}"
+              },
+              method: {
+                upi: true,
+                card: false,
+                netbanking: false,
+                wallet: false,
+                emi: false,
+                paylater: false
+              },
+              config: {
+                display: {
+                  blocks: {
+                    upi: {
+                      name: "Pay by UPI",
+                      instruments: [
+                        {
+                          method: "upi"
+                        }
+                      ]
+                    }
+                  },
+                  sequence: ["block.upi"],
+                  preferences: {
+                    show_default_blocks: false
+                  }
+                }
               },
               theme: { color: "${colors.primary}" }, 
               handler: function (response){
@@ -119,7 +145,12 @@ const RazorpayScreen = ({ route, navigation }) => {
         customerName: orderPayload.customerName,
         vendorId: orderPayload.vendorId,
         vendorName: orderPayload.vendorName,
-        items: orderPayload.items
+        items: orderPayload.items,
+        paymentMethod: orderPayload.paymentMethod || "upi",
+        paymentOrderId: paymentData?.razorpay_order_id || paymentOrder?.orderId || "",
+        paymentId: paymentData?.razorpay_payment_id || "",
+        paymentSignature: paymentData?.razorpay_signature || "",
+        paymentStatus: "paid"
       };
 
       console.log("✔ Sending final order:", finalOrder);

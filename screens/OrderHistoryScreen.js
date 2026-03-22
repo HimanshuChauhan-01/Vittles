@@ -23,7 +23,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from "../contexts/ThemeContext";
-import { getOrdersByCustomer } from "../api";
+import { createRefundRequest, createReview, getMyReviews, getOrdersByCustomer, getRefundRequestsForCustomer } from "../api";
 import { useAuth } from "../contexts/AuthContext";
 import CustomHeader from "../components/CustomHeader";
 import { commonStyles } from "../styles/common";
@@ -58,6 +58,7 @@ const formatStatus = (status) => {
   if (!status) return "Processing";
   const raw = status.toString().toLowerCase();
   if (raw.includes("deliver") || raw.includes("complete")) return "Delivered";
+  if (raw.includes("ready")) return "Ready for Pickup";
   if (raw.includes("cancel")) return "Cancelled";
   if (raw.includes("pending") || raw.includes("prepar") || raw.includes("process")) return "Processing";
   return "Processing";
@@ -116,9 +117,13 @@ const FilterChip = ({ label, active, onPress }) => (
 // --- NEW: Review Modal Component ---
 const ReviewModal = ({ visible, onClose, onSubmit, restaurantName }) => {
   const [rating, setRating] = useState(0);
+  const [comment, setComment] = useState("");
 
   useEffect(() => {
-    if (visible) setRating(0); // Reset on open
+    if (visible) {
+      setRating(0);
+      setComment("");
+    }
   }, [visible]);
 
   const handleSubmit = () => {
@@ -126,7 +131,7 @@ const ReviewModal = ({ visible, onClose, onSubmit, restaurantName }) => {
       Alert.alert("Rate Order", "Please select a star rating.");
       return;
     }
-    onSubmit(rating);
+    onSubmit({ rating, comment });
   };
 
   return (
@@ -153,6 +158,16 @@ const ReviewModal = ({ visible, onClose, onSubmit, restaurantName }) => {
             ))}
           </View>
 
+          <TextInput
+            style={styles.reviewInput}
+            placeholder="Tell us what stood out"
+            placeholderTextColor={COLORS_THEME.grayText}
+            multiline
+            maxLength={240}
+            value={comment}
+            onChangeText={setComment}
+          />
+
           <TouchableOpacity style={styles.submitReviewBtn} onPress={handleSubmit}>
             <Text style={styles.submitReviewText}>Submit Review</Text>
           </TouchableOpacity>
@@ -163,7 +178,7 @@ const ReviewModal = ({ visible, onClose, onSubmit, restaurantName }) => {
 };
 
 // --- Updated OrderCard ---
-const OrderCard = ({ order, navigation, index, onReviewPress }) => {
+const OrderCard = ({ order, navigation, index, onReviewPress, onRefundPress }) => {
   const anim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -180,6 +195,7 @@ const OrderCard = ({ order, navigation, index, onReviewPress }) => {
     switch (status) {
       case "Delivered": return COLORS_THEME.success;
       case "Cancelled": return COLORS_THEME.error;
+      case "Ready for Pickup": return COLORS_THEME.steelBlue;
       case "Processing": return COLORS_THEME.warning;
       default: return COLORS_THEME.grayText;
     }
@@ -189,6 +205,7 @@ const OrderCard = ({ order, navigation, index, onReviewPress }) => {
     switch (status) {
       case "Delivered": return "#ECFDF5";
       case "Cancelled": return "#FEF2F2";
+      case "Ready for Pickup": return "#EEF2FF";
       case "Processing": return "#FFFBEB";
       default: return "#F3F4F6";
     }
@@ -248,7 +265,7 @@ const OrderCard = ({ order, navigation, index, onReviewPress }) => {
         </TouchableOpacity>
 
         {/* REVIEW BUTTON (Only if Delivered) */}
-        {order.status === 'Delivered' && (
+        {order.status === 'Delivered' && !order.hasReview && (
           <TouchableOpacity
             style={styles.reviewBtn}
             onPress={() => onReviewPress(order)}
@@ -256,6 +273,13 @@ const OrderCard = ({ order, navigation, index, onReviewPress }) => {
             <Ionicons name="star-outline" size={16} color={COLORS_THEME.steelBlue} />
             <Text style={styles.reviewBtnText}>Review</Text>
           </TouchableOpacity>
+        )}
+
+        {order.status === 'Delivered' && order.hasReview && (
+          <View style={styles.reviewedPill}>
+            <Ionicons name="checkmark-circle" size={16} color={COLORS_THEME.success} />
+            <Text style={styles.reviewedPillText}>Reviewed</Text>
+          </View>
         )}
 
         {order.status === 'Delivered' && (
@@ -272,6 +296,22 @@ const OrderCard = ({ order, navigation, index, onReviewPress }) => {
           </TouchableOpacity>
         )}
       </View>
+
+      {order.status === 'Delivered' && (
+        <View style={styles.secondaryActionRow}>
+          {order.hasRefundRequest ? (
+            <View style={styles.refundPill}>
+              <Ionicons name="wallet-outline" size={15} color={COLORS_THEME.warning} />
+              <Text style={styles.refundPillText}>Refund Requested</Text>
+            </View>
+          ) : (
+            <TouchableOpacity style={styles.refundRequestBtn} onPress={() => onRefundPress(order)}>
+              <Ionicons name="wallet-outline" size={15} color={COLORS_THEME.darkNavy} />
+              <Text style={styles.refundRequestText}>Request Refund</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
     </Animated.View>
   );
 };
@@ -286,6 +326,7 @@ export default function OrderHistoryScreen({ navigation }) {
 
   const [allOrders, setAllOrders] = useState([]);
   const [filteredOrders, setFilteredOrders] = useState([]);
+  const [refundOrderIds, setRefundOrderIds] = useState([]);
 
   // Review State
   const [reviewModalVisible, setReviewModalVisible] = useState(false);
@@ -304,7 +345,14 @@ export default function OrderHistoryScreen({ navigation }) {
         return;
       }
 
-      const raw = await getOrdersByCustomer(customerId);
+      const [raw, reviewData, refundData] = await Promise.all([
+        getOrdersByCustomer(customerId),
+        getMyReviews(customerId),
+        getRefundRequestsForCustomer(customerId)
+      ]);
+      const reviewedIds = reviewData.map((review) => Number(review.orderId));
+      const refundIds = refundData.map((refund) => Number(refund.orderId));
+      setRefundOrderIds(refundIds);
       const grouped = {};
 
       raw.forEach(order => {
@@ -320,7 +368,11 @@ export default function OrderHistoryScreen({ navigation }) {
             status: formatStatus(order.status),
             date: order.createdAt || new Date().toISOString(),
             type: "Delivery",
-            _itemsList: []
+            _itemsList: [],
+            rewardCoinsEarned: Number(order.rewardCoinsEarned || 0),
+            pickupQrPayload: order.pickupQrPayload || "",
+            pickupCode: order.pickupCode || "",
+            pickupVerifiedAt: order.pickupVerifiedAt || null
           };
         }
 
@@ -337,10 +389,19 @@ export default function OrderHistoryScreen({ navigation }) {
         grouped[oid].items += qty;
         grouped[oid].total += lineTotal;
         grouped[oid].status = formatStatus(order.status);
+        grouped[oid].rewardCoinsEarned = Math.max(
+          Number(grouped[oid].rewardCoinsEarned || 0),
+          Number(order.rewardCoinsEarned || 0)
+        );
+        grouped[oid].pickupQrPayload = grouped[oid].pickupQrPayload || order.pickupQrPayload || "";
+        grouped[oid].pickupCode = grouped[oid].pickupCode || order.pickupCode || "";
+        grouped[oid].pickupVerifiedAt = grouped[oid].pickupVerifiedAt || order.pickupVerifiedAt || null;
       });
 
       const formatted = Object.values(grouped).map(o => ({
         ...o,
+        hasReview: reviewedIds.includes(Number(o.id)),
+        hasRefundRequest: refundIds.includes(Number(o.id)),
         total: `₹${o.total}`,
       }));
 
@@ -372,11 +433,53 @@ export default function OrderHistoryScreen({ navigation }) {
     setReviewModalVisible(true);
   };
 
-  const handleReviewSubmit = async (rating) => {
-    // API Call to save review would go here
-    console.log(`Submitted ${rating} star review for Order ${selectedOrderForReview?.id}`);
-    setReviewModalVisible(false);
-    Alert.alert("Thank You", "Your review has been submitted successfully!");
+  const handleReviewSubmit = async ({ rating, comment }) => {
+    if (!selectedOrderForReview?.id) {
+      return;
+    }
+
+    try {
+      await createReview({
+        orderId: selectedOrderForReview.id,
+        rating,
+        comment
+      });
+      setReviewModalVisible(false);
+      setSelectedOrderForReview(null);
+      await fetchOrders();
+      Alert.alert("Thank You", "Your review has been submitted successfully!");
+    } catch (error) {
+      Alert.alert(
+        "Could not submit review",
+        error?.response?.data?.message || "Please try again in a moment."
+      );
+    }
+  };
+
+  const handleRefundRequest = (order) => {
+    Alert.alert(
+      "Refund Request",
+      `Request a refund review for order #${order.id}?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Submit",
+          onPress: async () => {
+            try {
+              await createRefundRequest({
+                orderId: order.id,
+                reason: `Customer requested a refund review for ${order.restaurant}.`,
+                details: `Raised from order history for ${order.restaurant}.`
+              });
+              await fetchOrders();
+              Alert.alert("Refund Requested", "Your request has been sent to the operations team.");
+            } catch (error) {
+              Alert.alert("Could not request refund", error?.response?.data?.message || "Please try again later.");
+            }
+          }
+        }
+      ]
+    );
   };
 
   // --- Filtering ---
@@ -492,6 +595,7 @@ export default function OrderHistoryScreen({ navigation }) {
               index={index}
               navigation={navigation}
               onReviewPress={openReviewModal}
+              onRefundPress={handleRefundRequest}
             />
           )}
           ListHeaderComponent={renderHeader}
@@ -774,6 +878,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
+  secondaryActionRow: {
+    marginTop: 10,
+  },
   outlineBtn: {
     flex: 1,
     paddingVertical: 10,
@@ -876,6 +983,63 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontWeight: '700',
     fontSize: 15,
+  },
+  reviewInput: {
+    width: '100%',
+    minHeight: 84,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 16,
+    color: COLORS_THEME.darkNavy,
+    textAlignVertical: 'top',
+    fontFamily: 'Outfit_400Regular',
+  },
+  reviewedPill: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#ECFDF5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 4
+  },
+  reviewedPillText: {
+    fontSize: 13,
+    fontFamily: 'Outfit_600SemiBold',
+    color: COLORS_THEME.success,
+  },
+  refundRequestBtn: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  refundRequestText: {
+    fontSize: 13,
+    fontFamily: 'Outfit_600SemiBold',
+    color: COLORS_THEME.darkNavy,
+  },
+  refundPill: {
+    borderRadius: 10,
+    backgroundColor: '#FFFBEB',
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  refundPillText: {
+    fontSize: 13,
+    fontFamily: 'Outfit_600SemiBold',
+    color: COLORS_THEME.warning,
   },
 
   // Skeleton Helpers

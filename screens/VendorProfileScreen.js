@@ -20,6 +20,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
+import { getOrdersByVendor } from "../api";
 
 const AnimatedIcon = Animated.createAnimatedComponent(Ionicons);
 
@@ -73,11 +74,11 @@ const StatItem = ({ label, value, icon, color, delay = 0 }) => {
 
 export default function VendorProfileScreen({ navigation }) {
   const { colors } = useTheme();
-  const { user, logout } = useAuth();
+  const { user, currentVendor, logout } = useAuth();
 
   // Local state
   const [isModalVisible, setIsModalVisible] = useState(false);
-  const [stats, setStats] = useState({ sales: 0, orders: 0, rating: 0 });
+  const [stats, setStats] = useState({ sales: 0, orders: 0, completed: 0 });
   const [loading, setLoading] = useState(true);
 
   // Animations
@@ -115,17 +116,23 @@ export default function VendorProfileScreen({ navigation }) {
     ]).start();
   }, []);
 
-  // Fetch vendor data (placeholder)
+  // Fetch vendor business data
   useEffect(() => {
     async function load() {
       setLoading(true);
       try {
-        const data = await fetchVendorData(user?.id);
-        if (data) {
+        if (!currentVendor?.id) {
+          setStats({ sales: 0, orders: 0, completed: 0 });
+        } else {
+          const orders = await getOrdersByVendor(currentVendor.id);
+          const completedOrders = orders.filter((order) =>
+            String(order.status || "").toLowerCase().includes("complet")
+          );
+
           setStats({
-            sales: data.vendorStats?.sales ?? 0,
-            orders: data.vendorStats?.orders ?? 0,
-            rating: data.vendorStats?.rating ?? 0,
+            sales: completedOrders.reduce((sum, order) => sum + Number(order.totalPrice || 0), 0),
+            orders: orders.length,
+            completed: completedOrders.length,
           });
         }
       } catch (err) {
@@ -135,15 +142,7 @@ export default function VendorProfileScreen({ navigation }) {
       }
     }
     load();
-  }, [user]);
-
-  // Placeholder API functions
-  async function fetchVendorData(identifier) {
-    await new Promise((r) => setTimeout(r, 350));
-    return {
-      vendorStats: { sales: 12940.5, orders: 134, rating: 4.6 },
-    };
-  }
+  }, [currentVendor?.id]);
 
   // Modal handlers
   const showSignOutAlert = () => {
@@ -267,8 +266,8 @@ export default function VendorProfileScreen({ navigation }) {
             </View>
 
             <View style={styles.profileInfo}>
-              <Text style={styles.userName}>{user?.restaurantName || user?.name || "My Restaurant"}</Text>
-              <Text style={styles.userEmail}>{user?.email || "vendor@example.com"}</Text>
+              <Text style={styles.userName}>{currentVendor?.name || user?.restaurantName || user?.name || "My Restaurant"}</Text>
+              <Text style={styles.userEmail}>{currentVendor?.vendorEmail || user?.email || "vendor@example.com"}</Text>
             </View>
           </View>
 
@@ -281,7 +280,7 @@ export default function VendorProfileScreen({ navigation }) {
               <>
                 <StatItem label="Today's Sales" value={`₹${Number(stats.sales).toLocaleString()}`} icon="cash-outline" color={COLORS_THEME.success} delay={250} />
                 <StatItem label="Orders" value={`${stats.orders}`} icon="receipt-outline" color={COLORS_THEME.warning} delay={350} />
-                <StatItem label="Rating" value={`${stats.rating}`} icon="star" color={COLORS_THEME.error} delay={450} />
+                <StatItem label="Completed" value={`${stats.completed}`} icon="checkmark-done-circle" color={COLORS_THEME.error} delay={450} />
               </>
             )}
           </View>

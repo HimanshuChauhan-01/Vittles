@@ -7,6 +7,7 @@ import VendorDashboard from "../screens/VendorDashboard";
 import VendorMenu from "../screens/VendorMenu";
 import VendorEarnings from "../screens/VendorEarnings";
 import VendorReviews from "../screens/VendorReviews";
+import VendorPickupScannerScreen from "../screens/VendorPickupScannerScreen";
 // import VendorHours from "../screens/VendorHours";
 
 const Stack = createNativeStackNavigator();
@@ -20,6 +21,7 @@ export default function VendorProfileStack() {
       <Stack.Screen name="VendorMenu" component={VendorMenu} />
       <Stack.Screen name="VendorEarnings" component={VendorEarnings} />
       <Stack.Screen name="VendorReviews" component={VendorReviews} />
+      <Stack.Screen name="VendorPickupScanner" component={VendorPickupScannerScreen} />
       {/* <Stack.Screen name="VendorHours" component={VendorHours} /> */}
     </Stack.Navigator>
   );

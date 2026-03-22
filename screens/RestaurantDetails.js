@@ -27,6 +27,8 @@ import { useWishlist } from '../contexts/WishlistContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import BackButton from "../components/ui/BackButton";
 import WishlistButton from "../components/ui/WishlistButton";
+import { transformMenuItem as normalizeMenuItem } from '../utils/transformers';
+import { resolveMediaUrl } from "../utils/media";
 
 const { width, height } = Dimensions.get('window');
 
@@ -90,7 +92,7 @@ const MenuItem = React.memo(({ item, quantity, onAdd, onIncrement, onDecrement, 
           )}
         </View>
         <Text style={[styles.menuName, { color: colors.text }]}>{item.name}</Text>
-        <Text style={[styles.menuPrice, { color: colors.text }]}>{item.price}</Text>
+        <Text style={[styles.menuPrice, { color: colors.text }]}>{item.formattedPrice}</Text>
         <Text style={[styles.menuDescription, { color: colors.textSecondary }]} numberOfLines={2}>{item.description}</Text>
       </View>
 
@@ -235,7 +237,7 @@ export default function RestaurantDetails() {
         const vendorId = restaurant.id || restaurant.vendor_id;
         const menuData = await getVendorMenu(vendorId);
         if (menuData && Array.isArray(menuData)) {
-          setMenuItems(menuData.map(transformMenuItem));
+          setMenuItems(menuData.map(normalizeMenuItem));
         }
       } catch (err) {
         console.error("Failed to fetch menu:", err);
@@ -279,7 +281,7 @@ export default function RestaurantDetails() {
   const restaurantCartItems = useMemo(() => cart.filter(item => item.restaurantId === restaurant.id), [cart, restaurant.id]);
   const totalItems = restaurantCartItems.reduce((sum, item) => sum + item.quantity, 0);
   const totalAmount = restaurantCartItems.reduce((sum, item) => {
-    const price = parseFloat(item.price.toString().replace(/[^0-9.]/g, '')) || 0;
+    const price = Number(item.price) || 0;
     return sum + price * item.quantity;
   }, 0);
 
@@ -378,7 +380,7 @@ export default function RestaurantDetails() {
         {/* 4. Parallax Header Image */}
         <View style={styles.headerContainer}>
           <Animated.Image
-            source={{ uri: restaurant.image || "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800" }}
+            source={{ uri: resolveMediaUrl(restaurant.image) || "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=800" }}
             style={[styles.headerImage, {
               transform: [{ translateY: headerTranslateY }, { scale: imageScale }]
             }]}

@@ -111,11 +111,10 @@ const ProgressBar = ({ label, value, target, color }) => {
 };
 
 export default function VendorEarnings({ navigation }) {
-  const { user } = useAuth();
-  const { colors } = useTheme();
+  const { currentVendor } = useAuth();
 
   const [loading, setLoading] = useState(true);
-  const [summary, setSummary] = useState(null);
+  const [summary, setSummary] = useState({ today: 0, week: 0, month: 0, pendingSettlement: 0, settled: 0 });
   const [ordersRevenue, setOrdersRevenue] = useState([]);
   const [payouts, setPayouts] = useState([]);
 
@@ -132,7 +131,7 @@ export default function VendorEarnings({ navigation }) {
 
   useEffect(() => {
     loadEarnings();
-  }, []);
+  }, [currentVendor?.id]);
 
   async function fetchVendorEarnings(vendorId) {
     // Fetch all orders for this vendor from backend
@@ -157,7 +156,9 @@ export default function VendorEarnings({ navigation }) {
 
     let today = 0,
       week = 0,
-      month = 0;
+      month = 0,
+      pendingSettlement = 0,
+      settled = 0;
 
     // --- Revenue Calculation ---
     orders.forEach(order => {
@@ -172,6 +173,19 @@ export default function VendorEarnings({ navigation }) {
       const completed = order.status?.toLowerCase().includes("complet");
 
       if (!completed) return;
+
+      const verified = Boolean(order.paymentVerified);
+      const payoutSettled = String(order.vendorPayoutStatus || "").toLowerCase() === "settled";
+
+      if (verified) {
+        if (payoutSettled) {
+          settled += amount;
+        } else {
+          pendingSettlement += amount;
+        }
+      }
+
+      if (!verified) return;
 
       // TODAY
       if (createdIST >= startToday && createdIST <= nowIST) {
@@ -218,6 +232,8 @@ export default function VendorEarnings({ navigation }) {
         createdIST <= nowIST &&
         o.status?.toLowerCase().includes("complet")
       ) {
+        if (!o.paymentVerified) return;
+
         if (!revenueGroup[o.orderId]) {
           revenueGroup[o.orderId] = {
             id: o.orderId,
@@ -244,7 +260,7 @@ export default function VendorEarnings({ navigation }) {
 
 
     return {
-      summary: { today, week, month },
+      summary: { today, week, month, pendingSettlement, settled },
       ordersRevenue,
       payouts: [] // keep existing payouts blank
     };
@@ -255,7 +271,13 @@ export default function VendorEarnings({ navigation }) {
   async function loadEarnings() {
     setLoading(true);
     try {
-      const data = await fetchVendorEarnings(user?.uid || user?.id);
+      if (!currentVendor?.id) {
+        setSummary({ today: 0, week: 0, month: 0, pendingSettlement: 0, settled: 0 });
+        setOrdersRevenue([]);
+        setPayouts([]);
+        return;
+      }
+      const data = await fetchVendorEarnings(currentVendor.id);
       setSummary(data.summary);
       setOrdersRevenue(data.ordersRevenue);
       setPayouts(data.payouts);
@@ -326,12 +348,30 @@ export default function VendorEarnings({ navigation }) {
               />
             </View>
 
+            <View style={[styles.summaryRow, { marginTop: 10 }]}>
+              <SummaryCard
+                label="PENDING"
+                value={summary.pendingSettlement}
+                icon="hourglass-outline"
+                color={COLORS_THEME.warning}
+                delay={250}
+              />
+              <SummaryCard
+                label="SETTLED"
+                value={summary.settled}
+                icon="checkmark-done-outline"
+                color={COLORS_THEME.success}
+                delay={300}
+              />
+            </View>
+
             {/* -------------------- PROGRESS -------------------- */}
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <Ionicons name="trending-up" size={20} color={COLORS_THEME.darkNavy} />
                 <Text style={styles.cardTitle}>Goal Performance</Text>
               </View>
+              <Text style={styles.helperText}>Revenue below counts only completed orders with verified payments.</Text>
               <ProgressBar
                 label="Daily Target"
                 value={summary.today}
@@ -368,6 +408,9 @@ export default function VendorEarnings({ navigation }) {
                   <Text style={styles.itemAmount}>+₹{item.amount}</Text>
                 </View>
               ))}
+              {!ordersRevenue.length && (
+                <Text style={styles.emptyText}>Verified completed orders from today will appear here.</Text>
+              )}
             </View>
 
 
@@ -495,6 +538,13 @@ const styles = StyleSheet.create({
     fontFamily: 'Outfit_700Bold',
     color: COLORS_THEME.darkNavy,
   },
+  helperText: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS_THEME.grayText,
+    fontFamily: 'Outfit_400Regular',
+    marginBottom: 16,
+  },
 
   // Progress Bar
   progressItem: {
@@ -570,6 +620,11 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: 'Outfit_700Bold',
     color: COLORS_THEME.darkNavy,
+  },
+  emptyText: {
+    padding: 16,
+    color: COLORS_THEME.grayText,
+    fontFamily: 'Outfit_400Regular',
   },
   statusText: {
     fontSize: 10,

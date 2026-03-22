@@ -127,6 +127,7 @@ const PaymentListItem = ({ title, subtitle, icon, isSelected }) => (
 const CheckoutScreen = ({ route, navigation }) => {
   const insets = useSafeAreaInsets();
   const { cartItems = [], subtotal = 0, deliveryFee = 0, tax = 0, grandTotal = 0 } = route.params || {};
+  const { clearCart, isSingleRestaurantCart, currentRestaurantName } = useCart();
   const { user } = useAuth();
   const userId = user?.id || user?.userId || user?._id;
 
@@ -156,6 +157,33 @@ const CheckoutScreen = ({ route, navigation }) => {
       return;
     }
 
+    const uniqueRestaurantIds = Array.from(
+      new Set(
+        cartItems
+          .map((item) => (item?.restaurantId !== undefined && item?.restaurantId !== null ? String(item.restaurantId) : null))
+          .filter(Boolean)
+      )
+    );
+
+    if (!isSingleRestaurantCart || uniqueRestaurantIds.length > 1) {
+      Alert.alert(
+        "One shop at a time",
+        `Your cart must contain items from only one shop before checkout.${currentRestaurantName ? ` Current shop: ${currentRestaurantName}.` : ""}`,
+        [
+          { text: "OK", style: "cancel" },
+          {
+            text: "Clear Cart",
+            style: "destructive",
+            onPress: () => {
+              clearCart();
+              navigation.goBack();
+            }
+          }
+        ]
+      );
+      return;
+    }
+
     setIsPlacingOrder(true);
 
     try {
@@ -172,6 +200,7 @@ const CheckoutScreen = ({ route, navigation }) => {
         vendorName: firstItem.restaurantName,
         specialInstructions,
         paymentMethod,
+        paymentOrderId: paymentOrder?.orderId || "",
         grandTotal,
         items: cartItems.map(item => ({
           menuId: item.id,
@@ -247,8 +276,8 @@ const CheckoutScreen = ({ route, navigation }) => {
               <Text style={styles.sectionHeader}>PAYMENT METHOD</Text>
               <View style={styles.paymentList}>
                 <PaymentListItem
-                  title="UPI / Online"
-                  subtitle="Google Pay, PhonePe, Paytm, Cards"
+                  title="Direct UPI Only"
+                  subtitle="Google Pay, PhonePe, Paytm, BHIM via UPI"
                   icon="qrcode-scan"
                   isSelected={true}
                 />

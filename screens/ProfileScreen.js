@@ -87,7 +87,7 @@ const MenuGroup = ({ title, items, navigation }) => {
 };
 
 export default function ProfileScreen({ navigation }) {
-  const { logout, user } = useAuth();
+  const { logout, user, isVendor, currentVendor, isAdmin, vendorApplicationStatus, requestAccountDeletion } = useAuth();
   const { colors } = useTheme();
 
   // State
@@ -166,9 +166,56 @@ export default function ProfileScreen({ navigation }) {
     }, 500);
   };
 
+  const deletionScheduledFor = user?.accountDeletion?.scheduledFor
+    ? new Date(user.accountDeletion.scheduledFor)
+    : null;
+  const accountDeletionPending = Boolean(user?.accountDeletion?.pending && deletionScheduledFor);
+  const deletionDateLabel = deletionScheduledFor
+    ? deletionScheduledFor.toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "";
+
+  const handleDeleteAccount = () => {
+    if (accountDeletionPending) {
+      Alert.alert(
+        "Deletion Scheduled",
+        `Your account is scheduled to be deleted on ${deletionDateLabel}. Log in before that date to recover it automatically.`
+      );
+      return;
+    }
+
+    Alert.alert(
+      "Delete account?",
+      "Your account will be scheduled for deletion after 30 days. If you log in before then, your account will be restored automatically.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Schedule Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await requestAccountDeletion();
+              await logout();
+              Alert.alert(
+                "Deletion Scheduled",
+                "Your account is marked for deletion in 30 days. Log in again before then if you want to recover it."
+              );
+            } catch (error) {
+              Alert.alert("Error", "Failed to schedule account deletion.");
+            }
+          }
+        }
+      ]
+    );
+  };
+
   // --- Data ---
   const accountItems = [
     { icon: "receipt-outline", title: "Order History", onPress: () => navigation.navigate("Account", { screen: "OrderHistory" }), color: colors.warning },
+    { icon: "cash-outline", title: "Coin Wallet", onPress: () => navigation.navigate("Account", { screen: "Wallet" }), color: colors.success },
     {
       icon: "star-outline",
       title: "Reviews",
@@ -186,8 +233,98 @@ export default function ProfileScreen({ navigation }) {
 
   const appItems = [
     { icon: "help-circle-outline", title: "Help & Support", onPress: () => navigation.navigate("Account", { screen: "HelpSupport" }), color: colors.primaryLight },
+    { icon: "megaphone-outline", title: "Advertise Your Shop", onPress: () => navigation.navigate("Account", { screen: "AdvertiseShop" }), color: colors.warning },
     { icon: "shield-checkmark-outline", title: "Privacy Policy", onPress: () => navigation.navigate("Account", { screen: "PrivacyPolicy" }), color: colors.primaryDark },
   ];
+
+  let growthItems;
+  if (isVendor) {
+    growthItems = [
+      {
+        icon: "storefront-outline",
+        title: currentVendor?.name || "Vendor Dashboard",
+        onPress: () => Alert.alert("Vendor Active", "Your vendor workspace is available from the dashboard tabs."),
+        color: colors.success
+      }
+    ];
+  } else if (vendorApplicationStatus === "pending") {
+    growthItems = [
+      {
+        icon: "time-outline",
+        title: "Application Pending",
+        onPress: () => navigation.navigate("BecomeVendor"),
+        color: colors.warning,
+        badge: "Review"
+      }
+    ];
+  } else if (vendorApplicationStatus === "rejected") {
+    growthItems = [
+      {
+        icon: "close-circle-outline",
+        title: "Application Rejected",
+        onPress: () => navigation.navigate("BecomeVendor"),
+        color: colors.error,
+        badge: "Fix"
+      }
+    ];
+  } else {
+    growthItems = [
+      {
+        icon: "rocket-outline",
+        title: "Become a Vendor",
+        onPress: () => navigation.navigate("BecomeVendor"),
+        color: colors.warning,
+        badge: "New"
+      }
+    ];
+  }
+
+  const adminItems = isAdmin
+    ? [
+      {
+        icon: "speedometer-outline",
+        title: "Operations Dashboard",
+        onPress: () => navigation.navigate("AdminDashboard"),
+        color: colors.success
+      },
+      {
+        icon: "shield-half-outline",
+        title: "Vendor Applications",
+        onPress: () => navigation.navigate("AdminVendorApplications"),
+        color: colors.primary
+      },
+      {
+        icon: "wallet-outline",
+        title: "Refund Requests",
+        onPress: () => navigation.navigate("AdminRefundRequests"),
+        color: colors.error
+      },
+      {
+        icon: "cash-outline",
+        title: "Coin Withdrawals",
+        onPress: () => navigation.navigate("AdminCoinWithdrawals"),
+        color: colors.warning
+      },
+      {
+        icon: "images-outline",
+        title: "Promo Carousel",
+        onPress: () => navigation.navigate("AdminPromoCarousel"),
+        color: colors.accent
+      },
+      {
+        icon: "card-outline",
+        title: "Payments & Settlements",
+        onPress: () => navigation.navigate("AdminPayments"),
+        color: colors.success
+      },
+      {
+        icon: "mail-open-outline",
+        title: "Advertising Leads",
+        onPress: () => navigation.navigate("AdminAdvertisingLeads"),
+        color: colors.primaryLight
+      }
+    ]
+    : [];
 
   const rotateInterpolate = rotateAnim.interpolate({
     inputRange: [0, 1],
@@ -237,12 +374,52 @@ export default function ProfileScreen({ navigation }) {
               <Text style={[styles.userEmail, { color: colors.textSecondary }]}>
                 {user?.email || "guest@app.com"}
               </Text>
+              <Text style={[styles.coinBalanceText, { color: colors.success }]}>
+                {Number(user?.coinBalance || 0)} coins available
+              </Text>
+              <Text style={[styles.rolePill, { color: isAdmin ? colors.primaryDark : isVendor ? colors.success : colors.primary, backgroundColor: (isAdmin ? colors.primaryDark : isVendor ? colors.success : colors.primary) + '15' }]}>
+                {isAdmin ? "Admin Operator" : isVendor ? "Vendor Partner" : vendorApplicationStatus === "pending" ? "Vendor Applicant" : "Customer Account"}
+              </Text>
               <TouchableOpacity onPress={() => navigation.navigate("Account", { screen: "PersonalInfo" })}>
                 <Text style={[styles.editProfileLink, { color: colors.primary }]}>Edit Profile</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleDeleteAccount}>
+                <Text
+                  style={[
+                    styles.deleteProfileLink,
+                    { color: accountDeletionPending ? colors.textSecondary : colors.error }
+                  ]}
+                >
+                  {accountDeletionPending ? `Delete Account on ${deletionDateLabel}` : "Delete Account"}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
         </Animated.View>
+
+        {accountDeletionPending && (
+          <Animated.View
+            style={[
+              styles.deletionBanner,
+              {
+                backgroundColor: colors.warning + '14',
+                borderColor: colors.warning + '40',
+                opacity: listAnim,
+                transform: [{ translateY: listAnim.interpolate({ inputRange: [0, 1], outputRange: [30, 0] }) }]
+              }
+            ]}
+          >
+            <View style={[styles.deletionIconBox, { backgroundColor: colors.warning + '20' }]}>
+              <Ionicons name="hourglass-outline" size={18} color={colors.warning} />
+            </View>
+            <View style={styles.deletionBannerContent}>
+              <Text style={[styles.deletionBannerTitle, { color: colors.text }]}>Account deletion scheduled</Text>
+              <Text style={[styles.deletionBannerText, { color: colors.textSecondary }]}>
+                Your data will be deleted on {deletionDateLabel}. Sign in before then to recover your account.
+              </Text>
+            </View>
+          </Animated.View>
+        )}
 
         {/* 3. Menu Sections */}
         <Animated.View
@@ -256,6 +433,20 @@ export default function ProfileScreen({ navigation }) {
             items={accountItems}
             navigation={navigation}
           />
+
+          <MenuGroup
+            title="Business Growth"
+            items={growthItems}
+            navigation={navigation}
+          />
+
+          {adminItems.length > 0 && (
+            <MenuGroup
+              title="Admin"
+              items={adminItems}
+              navigation={navigation}
+            />
+          )}
 
           <MenuGroup
             title="App Settings"
@@ -365,6 +556,36 @@ const styles = StyleSheet.create({
     elevation: 10,
     marginBottom: 24,
   },
+  deletionBanner: {
+    marginHorizontal: 20,
+    marginBottom: 24,
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  deletionIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  deletionBannerContent: {
+    flex: 1,
+  },
+  deletionBannerTitle: {
+    fontSize: 15,
+    fontFamily: 'Outfit_700Bold',
+    marginBottom: 4,
+  },
+  deletionBannerText: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: 'Outfit_400Regular',
+  },
   profileHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -395,11 +616,30 @@ const styles = StyleSheet.create({
   },
   userEmail: {
     fontSize: 14,
-    marginBottom: 8,
+    marginBottom: 6,
     fontFamily: 'Outfit_400Regular',
+  },
+  coinBalanceText: {
+    fontSize: 13,
+    fontFamily: 'Outfit_600SemiBold',
+    marginBottom: 8,
   },
   editProfileLink: {
     fontSize: 14,
+    fontFamily: 'Outfit_600SemiBold',
+    marginTop: 8,
+  },
+  deleteProfileLink: {
+    fontSize: 14,
+    fontFamily: 'Outfit_600SemiBold',
+    marginTop: 8,
+  },
+  rolePill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    fontSize: 12,
     fontFamily: 'Outfit_600SemiBold',
   },
 

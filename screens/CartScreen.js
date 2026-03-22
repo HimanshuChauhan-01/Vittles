@@ -28,6 +28,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { getVendorMenu } from '../api';
 import { colors } from '../styles/colors';
 import BackButton from "../components/ui/BackButton";
+import { transformMenuItem } from "../utils/transformers";
 
 const { width } = Dimensions.get('window');
 
@@ -109,27 +110,13 @@ export default function CartScreen() {
         const menu = await getVendorMenu(currentRestaurant);
 
         if (menu && Array.isArray(menu)) {
-          // Normalize and dedupe logic
-          const normalized = menu.map(raw => {
-            const rawId = raw.id || raw._id;
-            const id = rawId ? rawId.toString() : null;
-            const name = raw.name || raw.itemName || raw.title || 'Untitled';
-            const parsedPrice = (() => {
-              if (raw.price == null) return 0;
-              if (typeof raw.price === 'number') return raw.price;
-              const s = raw.price.toString().replace(/[^0-9.]/g, '');
-              const p = parseFloat(s);
-              return Number.isFinite(p) ? p : 0;
-            })();
-            return {
-              ...raw,
-              id,
-              name,
-              price: parsedPrice,
-              image: raw.image || raw.img || raw.picture || null,
-              available: raw.available === undefined ? true : !!raw.available,
-            };
-          }).filter(it => it.id !== null);
+          const normalized = menu
+            .map(transformMenuItem)
+            .map((item) => ({
+              ...item,
+              price: Number(item.price || 0),
+            }))
+            .filter((item) => item.id !== null);
 
           const uniqMap = new Map();
           for (const it of normalized) {

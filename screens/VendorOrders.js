@@ -45,7 +45,7 @@ const COLORS_THEME = {
 };
 
 export default function VendorOrders({ navigation }) {
-  const { user } = useAuth();
+  const { currentVendor } = useAuth();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [orders, setOrders] = useState([]);
@@ -63,7 +63,7 @@ export default function VendorOrders({ navigation }) {
 
   useEffect(() => {
     loadOrders();
-  }, []);
+  }, [currentVendor?.id]);
 
   async function fetchVendorOrders(vendorId) {
     // Simulate API delay
@@ -116,7 +116,7 @@ export default function VendorOrders({ navigation }) {
   async function loadOrders() {
     setLoading(true);
     try {
-      const data = await fetchVendorOrders(user?.id);
+      const data = await fetchVendorOrders(currentVendor?.id);
       setOrders(data || []);
     } catch (err) {
       console.error("Error loading orders:", err);

@@ -45,7 +45,7 @@ const COLORS_THEME = {
 };
 
 export default function VendorReviews({ navigation }) {
-  const { user } = useAuth();
+  const { currentVendor } = useAuth();
 
   const [reviews, setReviews] = useState([]);
   const [filtered, setFiltered] = useState([]);
@@ -66,15 +66,15 @@ export default function VendorReviews({ navigation }) {
 
   // ✅ LOAD REAL REVIEWS FROM BACKEND
   useEffect(() => {
-    if (user?.id) {
+    if (currentVendor?.id) {
       loadReviews();
     }
-  }, [user]);
+  }, [currentVendor?.id]);
 
   async function loadReviews() {
     setLoading(true);
     try {
-      const vendorId = user.id; // vendor id
+      const vendorId = currentVendor.id;
       const data = await getReviewsByVendor(vendorId);
 
       // Map backend → UI format (NO UI CHANGE)
@@ -82,6 +82,7 @@ export default function VendorReviews({ navigation }) {
         id: r.id,
         rating: r.rating,
         comment: r.comment,
+        customerName: r.customerName || "Customer",
         date: new Date(r.createdAt).toLocaleDateString(),
         reply: null
       }));
@@ -132,7 +133,7 @@ export default function VendorReviews({ navigation }) {
         </View>
 
         <View style={{ flex: 1 }}>
-          <Text style={styles.userName}>Anonymous</Text>
+          <Text style={styles.userName}>{review.customerName}</Text>
           {renderStars(review.rating)}
         </View>
 
@@ -140,7 +141,7 @@ export default function VendorReviews({ navigation }) {
       </View>
 
       <View style={styles.divider} />
-      <Text style={styles.comment}>{review.comment}</Text>
+      <Text style={styles.comment}>{review.comment || "Customer left a star rating without a written note."}</Text>
     </View>
   );
 

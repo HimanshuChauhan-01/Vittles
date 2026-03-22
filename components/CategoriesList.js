@@ -35,7 +35,7 @@ const CategoriesList = ({ categories, selectedCategory, onCategorySelect }) => {
               <View key={item.id} style={styles.itemWrapper}>
                 <CategoryItem
                   category={item}
-                  isSelected={selectedCategory?.id === item.id}
+                  isSelected={selectedCategory === item.id}
                   onPress={() => onCategorySelect(item)}
                 />
               </View>

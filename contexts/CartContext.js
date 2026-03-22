@@ -2,13 +2,22 @@ import React, { createContext, useContext, useReducer } from 'react';
 
 const CartContext = createContext();
 
+const normalizeRestaurantId = (value) => {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+  return String(value);
+};
+
 const cartReducer = (state, action) => {
   switch (action.type) {
     case 'ADD_ITEM':
       const existingItem = state.items.find(item => item.id === action.payload.id);
+      const currentRestaurantId = normalizeRestaurantId(state.currentRestaurant);
+      const nextRestaurantId = normalizeRestaurantId(action.payload.restaurantId);
 
       // Check if adding from different restaurant
-      if (state.currentRestaurant && state.currentRestaurant !== action.payload.restaurantId) {
+      if (currentRestaurantId && currentRestaurantId !== nextRestaurantId) {
         return {
           ...state,
           showRestaurantWarning: true,
@@ -24,13 +33,13 @@ const cartReducer = (state, action) => {
               ? { ...item, quantity: item.quantity + 1 }
               : item
           ),
-          currentRestaurant: action.payload.restaurantId
+          currentRestaurant: nextRestaurantId
         };
       } else {
         return {
           ...state,
           items: [...state.items, { ...action.payload, quantity: 1 }],
-          currentRestaurant: action.payload.restaurantId,
+          currentRestaurant: nextRestaurantId,
           showRestaurantWarning: false
         };
       }
@@ -78,7 +87,7 @@ const cartReducer = (state, action) => {
     case 'CONFIRM_RESTAURANT_CHANGE':
       return {
         items: [{ ...action.payload, quantity: 1 }],
-        currentRestaurant: action.payload.restaurantId,
+        currentRestaurant: normalizeRestaurantId(action.payload.restaurantId),
         showRestaurantWarning: false,
         pendingItem: null
       };
@@ -123,7 +132,7 @@ export const CartProvider = ({ children }) => {
     try {
       const cartItem = {
         ...item,
-        restaurantId: item.restaurantId || 'default',
+        restaurantId: normalizeRestaurantId(item.restaurantId) || 'default',
         restaurantName: item.restaurantName || 'Unknown Restaurant',
         price: typeof item.price === 'string' ? item.price : `₹${item.price?.toFixed(2) || '0.00'}`
       };
@@ -168,6 +177,15 @@ export const CartProvider = ({ children }) => {
   };
 
   const totalItems = state.items.reduce((total, item) => total + item.quantity, 0);
+  const uniqueRestaurantIds = Array.from(
+    new Set(
+      state.items
+        .map((item) => normalizeRestaurantId(item.restaurantId))
+        .filter(Boolean)
+    )
+  );
+  const isSingleRestaurantCart = uniqueRestaurantIds.length <= 1;
+  const currentRestaurantName = state.items.length > 0 ? state.items[0].restaurantName : null;
 
   const value = {
     // State
@@ -175,6 +193,8 @@ export const CartProvider = ({ children }) => {
     items: state.items,
     totalItems,
     currentRestaurant: state.currentRestaurant,
+    currentRestaurantName,
+    isSingleRestaurantCart,
     showRestaurantWarning: state.showRestaurantWarning,
 
     // Totals

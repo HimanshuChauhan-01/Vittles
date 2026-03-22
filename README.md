@@ -46,8 +46,8 @@ Vittles is a comprehensive food ordering mobile application built with React Nat
 
 ### Backend Services
 The app connects to multiple backend microservices:
-- **Auth API**: `https://foodapp-3-kmi1.onrender.com` (User management & Auth).
-- **Vendor API**: `https://ineat-vendor.onrender.com` (Vendor & Menu management).
+- **Auth API**: `http://localhost:4000` (User management & Auth).
+- **Vendor API**: `http://localhost:4000` (Vendor & Menu management).
 - **Payment API**: Spring Boot backend for Razorpay order generation.
 - **Notification API**: Hosted on Render.
 

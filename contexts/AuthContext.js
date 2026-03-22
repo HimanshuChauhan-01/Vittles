@@ -1,6 +1,17 @@
 import React, { createContext, useState, useContext, useEffect } from 'react';
+import { authApi } from '../services/backendApi';
+import {
+  fetchCurrentUserProfile,
+  loginUser,
+  verifySignupOtpApi,
+  resendSignupOtpApi,
+  signupUser,
+  persistSession,
+  clearSession,
+  requestAccountDeletionApi,
+} from '../services/api/authService';
+import { getAllVendorsApi, getMyVendorApi } from '../services/api/vendorService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import axios from 'axios';
 
 const AuthContext = createContext();
 
@@ -10,30 +21,23 @@ export const useAuth = () => {
   return context;
 };
 
-const API_URL = 'https://foodapp-3-kmi1.onrender.com';
-
-// Configure axios
-axios.defaults.baseURL = API_URL;
-axios.defaults.headers.common['Content-Type'] = 'application/json';
-
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // ✅ Vendor list state
   const [vendorList, setVendorList] = useState([]);
+  const [currentVendor, setCurrentVendor] = useState(null);
 
   useEffect(() => {
     const initAuth = async () => {
       try {
-        // Create a delay promise to ensure minimum loading time (prevent blink if too fast)
-        // and allow layout to settle.
         const minLoadTime = new Promise(resolve => setTimeout(resolve, 250));
-
+        const storedUser = await checkStoredUser();
+        const activeUser = storedUser ? (await refreshCurrentUser()) || storedUser : null;
         await Promise.all([
-          checkStoredUser(),
-          loadVendors(),
+          loadVendors(activeUser),
+          activeUser ? loadCurrentVendor() : Promise.resolve(null),
           minLoadTime
         ]);
       } catch (e) {
@@ -45,19 +49,34 @@ export const AuthProvider = ({ children }) => {
     initAuth();
   }, []);
 
-  // ✅ Fetch all vendors from vendor backend
-  const loadVendors = async () => {
+  const loadVendors = async (targetUser = user) => {
     try {
-      const res = await fetch('https://ineat-vendor.onrender.com/vendors');
-      const data = await res.json();
-      setVendorList(data);
+      const data = await getAllVendorsApi(targetUser?.institution || "");
+      setVendorList(Array.isArray(data) ? data : []);
+      return Array.isArray(data) ? data : [];
     } catch (err) {
       console.log('Vendor fetch error:', err);
+      return [];
     }
   };
 
-  // Computed vendor check (id match)
-  const isVendor = user ? vendorList.some(v => v.id === user.id) : false;
+  const loadCurrentVendor = async () => {
+    try {
+      const data = await getMyVendorApi();
+      setCurrentVendor(data || null);
+      return data || null;
+    } catch (err) {
+      if (err?.response?.status !== 401) {
+        console.log('My vendor fetch error:', err?.response?.data || err?.message || err);
+      }
+      setCurrentVendor(null);
+      return null;
+    }
+  };
+
+  const isVendor = currentVendor?.status === "approved";
+  const vendorApplicationStatus = currentVendor?.status || null;
+  const isAdmin = user?.role === "admin";
 
   const checkStoredUser = async () => {
     try {
@@ -67,13 +86,17 @@ export const AuthProvider = ({ children }) => {
       ]);
 
       if (storedToken && storedUser) {
+        const parsedUser = JSON.parse(storedUser);
         setToken(storedToken);
-        setUser(JSON.parse(storedUser));
-        axios.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
+        setUser(parsedUser);
+        authApi.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
+        return parsedUser;
       }
+      return null;
     } catch (err) {
       console.error('Token/User check failed:', err.message);
       await clearStorage();
+      return null;
     }
   };
 
@@ -81,27 +104,35 @@ export const AuthProvider = ({ children }) => {
     try {
       setToken(null);
       setUser(null);
-      // 🔴 Also clear userId here
-      await AsyncStorage.multiRemove(['token', 'user', 'userId']);
-      delete axios.defaults.headers.common['Authorization'];
+      setCurrentVendor(null);
+      await clearSession();
+      delete authApi.defaults.headers.common['Authorization'];
     } catch (error) {
       console.error('Error clearing storage:', error);
     }
   };
 
+  const refreshCurrentUser = async () => {
+    try {
+      const currentUser = await fetchCurrentUserProfile();
+      if (currentUser) {
+        const currentToken = token || await AsyncStorage.getItem('token');
+        setUser(currentUser);
+        await persistSession({ token: currentToken, user: currentUser });
+      }
+      return currentUser;
+    } catch (error) {
+      console.log('Current user refresh failed:', error?.response?.data || error?.message || error);
+      return null;
+    }
+  };
+
   const login = async (email, password) => {
     try {
-      // ⬅️ Back to your original gateway route
-      const response = await axios.post('/auth/login', {
-        email,
-        password,
-      });
-
-      // Expecting backend to return: { user: {...}, token: "..." }
-      const { user, token } = response.data || {};
+      const { user, token, recoveredDeletedAccount } = await loginUser(email, password);
 
       if (!token || !user) {
-        console.error('Login response missing user or token:', response.data);
+        console.error('Login response missing user or token');
         return {
           success: false,
           error: 'Invalid login response from server',
@@ -111,25 +142,23 @@ export const AuthProvider = ({ children }) => {
       // Save to state and storage
       setUser(user);
       setToken(token);
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+      authApi.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+      await persistSession({ token, user });
+      await Promise.all([loadCurrentVendor(), loadVendors(user)]);
 
-      await AsyncStorage.setItem('token', token);
-      await AsyncStorage.setItem('user', JSON.stringify(user));
-
-      // 🔴 NEW: save userId separately for AlertsScreen
-      if (user.id != null) {
-        await AsyncStorage.setItem('userId', String(user.id));
-        console.log('✅ Saved userId in AsyncStorage:', user.id);
-      } else {
-        console.log('⚠️ user.id is missing in login response, cannot store userId');
-      }
-
-      return { success: true, user, token };
+      return { success: true, user, token, recoveredDeletedAccount: Boolean(recoveredDeletedAccount) };
     } catch (err) {
       console.error('Login error:', err.response?.data || err.message);
+      const validationMessage = err.response?.data?.errors?.[0]?.message;
+      const networkMessage =
+        err.message === 'Network Error'
+          ? 'Cannot reach backend. If you are using a real phone, localhost will not work.'
+          : null;
       return {
         success: false,
         error:
+          validationMessage ||
+          networkMessage ||
           err.response?.data?.message ||
           err.response?.data?.error ||
           'Login failed',
@@ -137,27 +166,84 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const register = async (name, email, password) => {
+  const register = async (name, email, password, institution) => {
     try {
-      // ⬅️ Keep using your existing gateway route
-      const response = await axios.post('/auth/register', {
-        name,
-        email,
-        password,
-      });
+      const response = await signupUser(name, email, password, institution);
 
       return {
         success: true,
-        message: response.data.message || 'Registration successful',
+        verificationRequired: Boolean(response?.verificationRequired),
+        email: response?.email || email,
+        message: response?.message || 'Registration successful',
       };
     } catch (err) {
       console.error('Registration error:', err.response?.data || err.message);
+      const validationMessage = err.response?.data?.errors?.[0]?.message;
+      const networkMessage =
+        err.message === 'Network Error'
+          ? 'Cannot reach backend. If you are using a real phone, localhost will not work.'
+          : null;
       return {
         success: false,
         error:
+          validationMessage ||
+          networkMessage ||
           err.response?.data?.message ||
           err.response?.data?.error ||
           'Registration failed',
+      };
+    }
+  };
+
+  const verifySignupOtp = async (email, otp) => {
+    try {
+      const { user, token } = await verifySignupOtpApi(email, otp);
+
+      if (!token || !user) {
+        return {
+          success: false,
+          error: 'Invalid OTP verification response from server',
+        };
+      }
+
+      setUser(user);
+      setToken(token);
+      authApi.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+      await persistSession({ token, user });
+      await Promise.all([loadCurrentVendor(), loadVendors(user)]);
+
+      return { success: true, user, token };
+    } catch (err) {
+      console.error('Signup OTP verification error:', err.response?.data || err.message);
+      const validationMessage = err.response?.data?.errors?.[0]?.message;
+      return {
+        success: false,
+        error:
+          validationMessage ||
+          err.response?.data?.message ||
+          err.response?.data?.error ||
+          'OTP verification failed',
+      };
+    }
+  };
+
+  const resendSignupOtp = async (email) => {
+    try {
+      const response = await resendSignupOtpApi(email);
+      return {
+        success: true,
+        message: response?.message || 'A new verification code has been sent',
+      };
+    } catch (err) {
+      console.error('Resend signup OTP error:', err.response?.data || err.message);
+      const validationMessage = err.response?.data?.errors?.[0]?.message;
+      return {
+        success: false,
+        error:
+          validationMessage ||
+          err.response?.data?.message ||
+          err.response?.data?.error ||
+          'Could not resend OTP',
       };
     }
   };
@@ -166,108 +252,42 @@ export const AuthProvider = ({ children }) => {
     await clearStorage();
   };
 
-  // ---------------- VENDOR MENU API (as-is, unchanged) -----------------
-
-  const vendorApi = axios.create({
-    baseURL: 'https://ineat-vendor.onrender.com',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-  });
-
-  vendorApi.interceptors.request.use(
-    async config => {
-      const token = await AsyncStorage.getItem('token');
-      if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
+  const requestAccountDeletion = async () => {
+    const response = await requestAccountDeletionApi();
+    if (response?.user) {
+      setUser(response.user);
+      const currentToken = token || await AsyncStorage.getItem('token');
+      if (currentToken) {
+        await persistSession({ token: currentToken, user: response.user });
       }
-      return config;
-    },
-    error => Promise.reject(error),
-  );
-
-  vendorApi.interceptors.response.use(
-    response => response,
-    error => {
-      if (error.response) {
-        console.log('Vendor API Error:', error.response.data);
-      }
-      return Promise.reject(error);
-    },
-  );
-
-  const getVendorMenu = async vendorId => {
-    try {
-      const response = await vendorApi.get(`/vendors/${vendorId}/menu`);
-      return response.data;
-    } catch (error) {
-      console.error('Error fetching vendor menu:', error);
-      throw error;
     }
+    return response;
   };
 
-  const addMenuItem = async (vendorId, menuItem) => {
-    try {
-      const response = await vendorApi.post(`/vendors/${vendorId}/menu`, {
-        itemName: menuItem.name,
-        price: menuItem.price,
-        category: menuItem.category,
-        description: menuItem.description,
-        available: menuItem.available,
-      });
-      return response.data;
-    } catch (error) {
-      console.error('Error adding menu item:', error);
-      throw error;
-    }
-  };
-
-  const updateMenuItemAvailability = async (vendorId, itemId, available) => {
-    try {
-      const response = await vendorApi.patch(
-        `/vendors/${vendorId}/menu/${itemId}`,
-        {
-          available: available ? 1 : 0,
-        },
-      );
-      return response.data;
-    } catch (error) {
-      console.error('Error updating menu item:', error);
-      throw error;
-    }
-  };
-
-  const deleteMenuItem = async (vendorId, itemId) => {
-    try {
-      const response = await vendorApi.delete(
-        `/vendors/${vendorId}/menu/${itemId}`,
-      );
-      return response.data;
-    } catch (error) {
-      console.error('Error deleting menu item:', error);
-      throw error;
-    }
-  };
-
-  // ----------------------------------------------------------------------
+  useEffect(() => {
+    loadVendors();
+  }, [user?.institution]);
 
   const value = {
     user,
     token,
     login,
     register,
+    verifySignupOtp,
+    resendSignupOtp,
     logout,
+    requestAccountDeletion,
     isLoading,
 
     // Vendor
     vendorList,
+    currentVendor,
     isVendor,
-
-    // Vendor menu functions
-    getVendorMenu,
-    addMenuItem,
-    updateMenuItemAvailability,
-    deleteMenuItem,
+    isAdmin,
+    vendorApplicationStatus,
+    refreshVendors: loadVendors,
+    refreshCurrentVendor: loadCurrentVendor,
+    refreshCurrentUser,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

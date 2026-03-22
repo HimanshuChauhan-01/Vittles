@@ -12,7 +12,8 @@ import {
   UIManager,
   KeyboardAvoidingView,
   Keyboard,
-  Image
+  Image,
+  Alert
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -79,6 +80,12 @@ export default function LoginScreen({ navigation }) {
         const me = await fetchCurrentUser();
         if (me && me.id != null) {
           await AsyncStorage.setItem("userId", String(me.id));
+        }
+        if (result.recoveredDeletedAccount) {
+          Alert.alert(
+            "Account Restored",
+            "Your account deletion request has been cancelled because you signed in before the 30-day deadline."
+          );
         }
         // Navigation is handled by RootNavigator usually, but good to be explicit for success feedback
       } else {

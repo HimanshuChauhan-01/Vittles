@@ -21,8 +21,11 @@ import TopNavbar from "../components/TopNavbar";
 import CategoriesList from "../components/CategoriesList";
 import NearbyRestaurants from "../components/NearbyRestaurants";
 import { useTheme } from "../contexts/ThemeContext";
-import { getAllVendors, getVendorMenu } from '../api';
+import { useAuth } from "../contexts/AuthContext";
+import { getAllVendors, getVendorMenu, getPublicPromos, trackPromoClick, trackPromoImpressions } from '../api';
 import { commonStyles } from '../styles/common';
+import { transformMenuItem } from '../utils/transformers';
+import { resolveMediaUrl } from "../utils/media";
 
 // Enable LayoutAnimation for Android
 if (Platform.OS === 'android') {
@@ -34,21 +37,31 @@ if (Platform.OS === 'android') {
 // --- PALETTE CONSTANTS removed in favor of ThemeContext
 
 // --- CATEGORIES DATA ---
-const CATEGORIES = [
-  { id: "maggi", name: "Maggi", image: "https://img.icons8.com/fluency/96/noodles.png" },
-  { id: "sandwich", name: "Sandwich", image: "https://img.icons8.com/fluency/96/sandwich.png" },
-  { id: "coffee", name: "Coffee & Chai", image: "https://img.icons8.com/fluency/96/coffee.png" },
-  { id: "fastfood", name: "Pizza & Burgers", image: "https://img.icons8.com/fluency/96/pizza.png" },
-  { id: "salad", name: "Salad", image: "https://img.icons8.com/fluency/96/salad.png" },
-  { id: "dessert", name: "Cakes & Desserts", image: "https://img.icons8.com/fluency/96/cake.png" },
-  { id: "breakfast", name: "Breakfast", image: "https://img.icons8.com/fluency/96/sunny-side-up-eggs.png" },
-  { id: "icecream", name: "Ice Cream", image: "https://img.icons8.com/fluency/96/ice-cream-cone.png" },
-  // Extra for scroll
-  { id: "biryani", name: "Biryani", image: "https://img.icons8.com/fluency/96/rice-bowl.png" },
-  { id: "thali", name: "Thali", image: "https://img.icons8.com/fluency/96/bento.png" },
-  { id: "dosa", name: "South Indian", image: "https://img.icons8.com/fluency/96/vegetarian-food.png" },
-  { id: "rolls", name: "Rolls", image: "https://img.icons8.com/fluency/96/burrito.png" },
-];
+const CATEGORY_IMAGE_MAP = {
+  maggi: "https://img.icons8.com/fluency/96/noodles.png",
+  sandwich: "https://img.icons8.com/fluency/96/sandwich.png",
+  coffee: "https://img.icons8.com/fluency/96/coffee.png",
+  chai: "https://img.icons8.com/fluency/96/tea.png",
+  pizza: "https://img.icons8.com/fluency/96/pizza.png",
+  burgers: "https://img.icons8.com/fluency/96/hamburger.png",
+  burger: "https://img.icons8.com/fluency/96/hamburger.png",
+  salad: "https://img.icons8.com/fluency/96/salad.png",
+  dessert: "https://img.icons8.com/fluency/96/cake.png",
+  breakfast: "https://img.icons8.com/fluency/96/sunny-side-up-eggs.png",
+  ice: "https://img.icons8.com/fluency/96/ice-cream-cone.png",
+  biryani: "https://img.icons8.com/fluency/96/rice-bowl.png",
+  thali: "https://img.icons8.com/fluency/96/bento.png",
+  south: "https://img.icons8.com/fluency/96/vegetarian-food.png",
+  rolls: "https://img.icons8.com/fluency/96/burrito.png",
+  roll: "https://img.icons8.com/fluency/96/burrito.png",
+  bowls: "https://img.icons8.com/fluency/96/rice-bowl.png",
+  bowl: "https://img.icons8.com/fluency/96/rice-bowl.png",
+  wraps: "https://img.icons8.com/fluency/96/wrap.png",
+  wrap: "https://img.icons8.com/fluency/96/wrap.png",
+  beverages: "https://img.icons8.com/fluency/96/cafe.png",
+  drinks: "https://img.icons8.com/fluency/96/cafe.png",
+  default: "https://img.icons8.com/fluency/96/meal.png",
+};
 
 // --- Responsive Utilities ---
 const { width } = Dimensions.get('window');
@@ -93,14 +106,55 @@ const transformVendorToRestaurant = (vendor) => {
     price: vendor.price || "₹200 for one",
     discount: vendor.discount || (Math.random() > 0.6 ? "20% OFF" : null),
     isPureVeg: vendor.isPureVeg || Math.random() > 0.8,
-    image: vendor.image || vendor.image_url || null,
+    image: resolveMediaUrl(vendor.image || vendor.image_url || null),
     menu: vendor.menu || [],
     vendorData: vendor
   };
 };
 
+const getCategoryImage = (categoryName) => {
+  const key = String(categoryName || "").toLowerCase();
+  const match = Object.keys(CATEGORY_IMAGE_MAP).find(
+    (entry) => entry !== "default" && key.includes(entry)
+  );
+  return CATEGORY_IMAGE_MAP[match || "default"];
+};
+
+const normalizeCategoryId = (value) =>
+  String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+const buildAvailableCategories = (restaurants) => {
+  const categoryMap = new Map();
+
+  restaurants.forEach((restaurant) => {
+    (restaurant.menu || [])
+      .filter((item) => item.available)
+      .forEach((item) => {
+        const categoryName = String(item.category || "").trim();
+        if (!categoryName) return;
+
+        const categoryId = normalizeCategoryId(categoryName);
+        if (!categoryId || categoryMap.has(categoryId)) return;
+
+        categoryMap.set(categoryId, {
+          id: categoryId,
+          name: categoryName,
+          image: getCategoryImage(categoryName),
+        });
+      });
+  });
+
+  return Array.from(categoryMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+};
+
 export default function HomeScreen({ navigation }) {
   const { colors } = useTheme();
+  const { user } = useAuth();
 
   // Animation State
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -120,6 +174,8 @@ export default function HomeScreen({ navigation }) {
   const [vendors, setVendors] = useState([]);
   const [filteredRestaurants, setFilteredRestaurants] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState("all");
+  const [categories, setCategories] = useState([]);
+  const [recommendedPromos, setRecommendedPromos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -132,7 +188,7 @@ export default function HomeScreen({ navigation }) {
   const fetchVendors = async () => {
     try {
       setLoading(true);
-      const vendorsData = await getAllVendors();
+      const vendorsData = await getAllVendors(user?.institution || "");
       const rawData = Array.isArray(vendorsData) ? vendorsData : (vendorsData ? [vendorsData] : []);
 
       const vendorsWithMenus = await Promise.all(
@@ -141,7 +197,10 @@ export default function HomeScreen({ navigation }) {
             const vendorId = vendor.id || vendor.vendor_id;
             if (!vendorId) return { ...vendor, menu: [] };
             const menu = await getVendorMenu(vendorId);
-            return { ...vendor, menu: Array.isArray(menu) ? menu : [] };
+            return {
+              ...vendor,
+              menu: Array.isArray(menu) ? menu.map(transformMenuItem) : []
+            };
           } catch (e) {
             return { ...vendor, menu: [] };
           }
@@ -149,11 +208,39 @@ export default function HomeScreen({ navigation }) {
       );
 
       const restaurants = vendorsWithMenus.map(transformVendorToRestaurant);
+      const publicPromos = await getPublicPromos();
+      const promosWithRestaurants = (Array.isArray(publicPromos) ? publicPromos : [])
+        .map((promo) => {
+          const restaurant = restaurants.find(
+            (item) => Number(item.id) === Number(promo.vendorId)
+          );
+
+          if (!restaurant) {
+            return null;
+          }
+
+          return {
+            id: promo.id,
+            name: promo.title,
+            subtitle: promo.subtitle || restaurant.name,
+            description: promo.description || restaurant.cuisine || "",
+            priceLabel: promo.priceLabel || "",
+            image: promo.image || restaurant.image,
+            vendorData: restaurant.vendorData,
+            restaurant,
+          };
+        })
+        .filter(Boolean);
+
       setVendors(restaurants);
       setFilteredRestaurants(restaurants);
+      setCategories(buildAvailableCategories(restaurants));
+      setRecommendedPromos(promosWithRestaurants);
     } catch (error) {
       console.error('Fetch error:', error);
       setVendors([]);
+      setCategories([]);
+      setRecommendedPromos([]);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -162,7 +249,15 @@ export default function HomeScreen({ navigation }) {
 
   useEffect(() => {
     fetchVendors();
-  }, []);
+  }, [user?.institution]);
+
+  useEffect(() => {
+    if (!recommendedPromos.length) {
+      return;
+    }
+
+    trackPromoImpressions(recommendedPromos.map((promo) => promo.id)).catch(() => {});
+  }, [recommendedPromos]);
 
   // --- LOGIC: Only Popup, No Background Filter ---
   const handleCategoryPress = (categoryInput) => {
@@ -175,7 +270,7 @@ export default function HomeScreen({ navigation }) {
       categoryObj = categoryInput;
     } else {
       categoryId = categoryInput;
-      categoryObj = CATEGORIES.find(c => c.id === categoryInput);
+      categoryObj = categories.find(c => c.id === categoryInput);
     }
 
     if (!categoryId) return;
@@ -183,24 +278,13 @@ export default function HomeScreen({ navigation }) {
     setSelectedCategory(categoryId);
     setCurrentCategoryObj(categoryObj);
 
-    // If "All" is selected, just close modal. Background is already showing everything.
-    if (categoryId === 'all') {
-      setModalVisible(false);
-      return;
-    }
-
     // Prepare Data for POPUP (Specific items with prices)
     const popupResults = [];
 
     vendors.forEach(restaurant => {
-      const catKey = categoryId.toLowerCase();
-
-      // Find specific items in the menu that match the category
-      const matchingItems = restaurant.menu.filter(item => {
-        const name = (item.itemName || item.name || "").toLowerCase();
-        const cat = (item.category || "").toLowerCase();
-        return name.includes(catKey) || cat.includes(catKey);
-      });
+      const matchingItems = (restaurant.menu || []).filter(
+        (item) => item.available && normalizeCategoryId(item.category) === categoryId
+      );
 
       if (matchingItems.length > 0) {
         popupResults.push({
@@ -295,24 +379,31 @@ export default function HomeScreen({ navigation }) {
           />
         }
       >
-        <View style={styles.carouselSection}>
-          <View style={[styles.sectionHeader, {
-            paddingHorizontal: responsive.spacing.lg,
-            marginTop: responsive.spacing.xs,
-            marginBottom: responsive.spacing.xs,
-            alignItems: 'center',
-            justifyContent: 'flex-start' // Keep anchor and text together
-          }]}>
-            <View style={{ width: 4, height: 20, backgroundColor: colors.primary, marginRight: 8, borderRadius: 2 }} />
-            <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>
-              Recommended for you
-            </Text>
+        {recommendedPromos.length > 0 && (
+          <View style={styles.carouselSection}>
+            <View style={[styles.sectionHeader, {
+              paddingHorizontal: responsive.spacing.lg,
+              marginTop: responsive.spacing.xs,
+              marginBottom: responsive.spacing.xs,
+              alignItems: 'center',
+              justifyContent: 'flex-start'
+            }]}>
+              <View style={{ width: 4, height: 20, backgroundColor: colors.primary, marginRight: 8, borderRadius: 2 }} />
+              <Text style={[styles.sectionTitle, { color: colors.text, marginBottom: 0 }]}>
+                Recommended for you
+              </Text>
+            </View>
+            <PromoCarousel
+              data={recommendedPromos}
+              onItemPress={(item) => {
+                trackPromoClick(item.id).catch(() => {});
+              }}
+            />
           </View>
-          <PromoCarousel data={vendors.slice(0, 5)} />
-        </View>
+        )}
 
         <CategoriesList
-          categories={CATEGORIES}
+          categories={categories}
           selectedCategory={selectedCategory}
           onCategorySelect={handleCategoryPress}
         />

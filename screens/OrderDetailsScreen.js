@@ -13,6 +13,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import QRCode from 'react-native-qrcode-svg';
 
 const { width } = Dimensions.get('window');
 
@@ -73,6 +74,7 @@ const OrderDetailsScreen = () => {
     switch (status) {
       case "Delivered": return COLORS_THEME.success;
       case "Cancelled": return COLORS_THEME.error;
+      case "Ready for Pickup": return COLORS_THEME.steelBlue;
       case "Processing": return COLORS_THEME.warning;
       default: return COLORS_THEME.grayText;
     }
@@ -82,10 +84,13 @@ const OrderDetailsScreen = () => {
     switch (status) {
       case "Delivered": return "checkmark-circle";
       case "Cancelled": return "close-circle";
+      case "Ready for Pickup": return "qr-code-outline";
       case "Processing": return "time";
       default: return "help-circle";
     }
   };
+
+  const showPickupQr = Boolean(order.pickupQrPayload) && order.status === "Ready for Pickup" && !order.pickupVerifiedAt;
 
   return (
     <View style={styles.container}>
@@ -192,6 +197,22 @@ const OrderDetailsScreen = () => {
               </View>
             </View>
           </View>
+
+          {showPickupQr && (
+            <View style={styles.section}>
+              <Text style={styles.sectionHeader}>PICKUP VERIFICATION</Text>
+              <View style={styles.card}>
+                <View style={styles.qrBox}>
+                  <QRCode value={order.pickupQrPayload} size={190} />
+                </View>
+                <Text style={styles.qrTitle}>Show this QR at pickup</Text>
+                <Text style={styles.qrText}>
+                  Ask the merchant to scan this code before collecting your order.
+                </Text>
+                <Text style={styles.pickupCodeText}>Pickup code: {order.pickupCode || "Hidden"}</Text>
+              </View>
+            </View>
+          )}
 
           {/* Help Button */}
           <TouchableOpacity
@@ -367,6 +388,37 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     color: COLORS_THEME.grayText,
     fontFamily: 'Outfit_400Regular',
+  },
+  qrBox: {
+    alignSelf: 'center',
+    padding: 18,
+    borderRadius: 20,
+    backgroundColor: '#FFF',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    marginBottom: 16,
+  },
+  qrTitle: {
+    fontSize: 16,
+    textAlign: 'center',
+    fontFamily: 'Outfit_700Bold',
+    color: COLORS_THEME.darkNavy,
+    marginBottom: 6,
+  },
+  qrText: {
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: 'center',
+    color: COLORS_THEME.grayText,
+    fontFamily: 'Outfit_400Regular',
+    marginBottom: 8,
+  },
+  pickupCodeText: {
+    fontSize: 13,
+    textAlign: 'center',
+    color: COLORS_THEME.steelBlue,
+    fontFamily: 'Outfit_700Bold',
+    letterSpacing: 1,
   },
 
   // Bill

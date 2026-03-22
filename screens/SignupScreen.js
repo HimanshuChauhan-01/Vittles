@@ -5,6 +5,8 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
+  Modal,
+  FlatList,
   Animated,
   Dimensions,
   LayoutAnimation,
@@ -23,6 +25,7 @@ import ScreenWrapper from "../components/ui/ScreenWrapper";
 import ModernInput from "../components/ui/ModernInput";
 import GradientButton from "../components/ui/GradientButton";
 import { colors } from "../styles/colors";
+import { getInstitutions } from "../api";
 
 const { width, height } = Dimensions.get("window");
 
@@ -38,6 +41,9 @@ export default function SignupScreen({ navigation }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [institution, setInstitution] = useState("");
+  const [institutions, setInstitutions] = useState([]);
+  const [institutionModalVisible, setInstitutionModalVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -62,14 +68,32 @@ export default function SignupScreen({ navigation }) {
     ]).start();
   }, []);
 
+  useEffect(() => {
+    const loadInstitutions = async () => {
+      try {
+        const data = await getInstitutions();
+        setInstitutions(Array.isArray(data) ? data : []);
+      } catch (fetchError) {
+        console.log("Failed to load institutions:", fetchError);
+        setInstitutions([]);
+      }
+    };
+
+    loadInstitutions();
+  }, []);
+
   const validateEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
   const handleSignUp = async () => {
+    if (isLoading) {
+      return;
+    }
+
     Keyboard.dismiss();
     setError("");
 
     // Validation
-    if (!name || !email || !password) {
+    if (!name || !email || !password || !institution) {
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       return setError("Please fill all fields.");
     }
@@ -77,22 +101,22 @@ export default function SignupScreen({ navigation }) {
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       return setError("Please enter a valid email address.");
     }
-    if (password.length < 6) {
+    const strongPassword = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
+    if (!strongPassword.test(password)) {
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-      return setError("Password must be at least 6 characters.");
+      return setError("Use at least 8 characters with uppercase, lowercase, and a number.");
     }
 
     setIsLoading(true);
 
     try {
-      const result = await register(name, email, password);
+      const result = await register(name, email, password, institution);
 
       if (result.success) {
-        Alert.alert(
-          "Welcome to Vittles!",
-          "Your account has been created successfully",
-          [{ text: "Continue", onPress: () => navigation.navigate("Login") }]
-        );
+        navigation.replace("SignupOtp", {
+          email: result.email || email,
+          message: result.message,
+        });
       } else {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
         setError(result.error);
@@ -177,6 +201,23 @@ export default function SignupScreen({ navigation }) {
               onSubmitEditing={handleSignUp}
             />
 
+            <TouchableOpacity
+              style={styles.selectorCard}
+              activeOpacity={0.85}
+              onPress={() => setInstitutionModalVisible(true)}
+            >
+              <View style={styles.selectorHeader}>
+                <Ionicons name="school-outline" size={18} color={colors.primary} />
+                <Text style={styles.selectorLabel}>College or University</Text>
+              </View>
+              <View style={styles.selectorValueRow}>
+                <Text style={[styles.selectorValue, !institution && styles.selectorPlaceholder]} numberOfLines={1}>
+                  {institution || "Choose your campus to unlock relevant vendors"}
+                </Text>
+                <Ionicons name="chevron-down" size={18} color="#6B7280" />
+              </View>
+            </TouchableOpacity>
+
             <GradientButton
               title="Create Account"
               icon="arrow-forward"
@@ -198,6 +239,45 @@ export default function SignupScreen({ navigation }) {
           </ScrollView>
         </Animated.View>
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={institutionModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setInstitutionModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Select your institution</Text>
+              <TouchableOpacity onPress={() => setInstitutionModalVisible(false)}>
+                <Ionicons name="close" size={24} color="#111827" />
+              </TouchableOpacity>
+            </View>
+            <FlatList
+              data={institutions}
+              keyExtractor={(item) => item}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[styles.institutionRow, institution === item && styles.institutionRowActive]}
+                  onPress={() => {
+                    setInstitution(item);
+                    setError("");
+                    setInstitutionModalVisible(false);
+                  }}
+                >
+                  <Text style={[styles.institutionText, institution === item && styles.institutionTextActive]}>
+                    {item}
+                  </Text>
+                  {institution === item ? (
+                    <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
+                  ) : null}
+                </TouchableOpacity>
+              )}
+            />
+          </View>
+        </View>
+      </Modal>
     </ScreenWrapper>
   );
 }
@@ -323,6 +403,89 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontFamily: 'Outfit_700Bold',
     fontSize: 12,
+  },
+  selectorCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    padding: 16,
+    marginBottom: 20,
+  },
+  selectorHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  selectorLabel: {
+    color: '#111827',
+    fontSize: 13,
+    fontFamily: 'Outfit_600SemiBold',
+  },
+  selectorValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  selectorValue: {
+    flex: 1,
+    color: '#111827',
+    fontSize: 14,
+    fontFamily: 'Outfit_500Medium',
+  },
+  selectorPlaceholder: {
+    color: '#9CA3AF',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    maxHeight: '75%',
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 28,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  modalTitle: {
+    color: '#111827',
+    fontSize: 20,
+    fontFamily: 'Outfit_700Bold',
+  },
+  institutionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+  },
+  institutionRowActive: {
+    backgroundColor: '#EEF2FF',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+  },
+  institutionText: {
+    flex: 1,
+    color: '#111827',
+    fontSize: 14,
+    fontFamily: 'Outfit_500Medium',
+    marginRight: 12,
+  },
+  institutionTextActive: {
+    color: colors.primary,
+    fontFamily: 'Outfit_700Bold',
   }
 
 });

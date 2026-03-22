@@ -1,59 +1,65 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import userData from '../data/userData.json';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import { useAuth } from './AuthContext';
+import { getNotifications, getVendorNotifications } from '../api';
 
 const DataContext = createContext();
 
 export const DataProvider = ({ children }) => {
-  const [data, setData] = useState(userData);
+  const { user, isVendor, currentVendor } = useAuth();
   const [loading, setLoading] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [stats, setStats] = useState({});
 
-  // Simulate API call to update data
-  const updateUserData = async (updatedData) => {
-    setLoading(true);
+  const refreshNotifications = useCallback(async () => {
+    const notificationOwnerId = isVendor ? currentVendor?.id : user?.id;
+
+    if (!notificationOwnerId) {
+      setNotifications([]);
+      return;
+    }
+
     try {
-      // Simulate API delay
-      await new Promise(resolve => setTimeout(resolve, 500));
-      setData(prevData => ({
-        ...prevData,
-        user: { ...prevData.user, ...updatedData }
-      }));
+      setLoading(true);
+      const nextNotifications = isVendor
+        ? await getVendorNotifications(notificationOwnerId, 20)
+        : await getNotifications(notificationOwnerId, 20);
+      setNotifications(Array.isArray(nextNotifications) ? nextNotifications : []);
     } catch (error) {
-      console.error('Error updating user data:', error);
+      console.error('Error updating notifications:', error);
     } finally {
       setLoading(false);
     }
-  };
-
-  const updateStats = (newStats) => {
-    setData(prevData => ({
-      ...prevData,
-      stats: { ...prevData.stats, ...newStats }
-    }));
-  };
+  }, [currentVendor?.id, isVendor, user?.id]);
 
   const markNotificationAsRead = (notificationId) => {
-    setData(prevData => ({
-      ...prevData,
-      notifications: prevData.notifications.map(notification =>
+    setNotifications(prevData =>
+      prevData.map(notification =>
         notification.id === notificationId
           ? { ...notification, read: true }
           : notification
       )
-    }));
+    );
   };
 
-  const value = {
-    userData: data.user,
-    stats: data.stats,
-    menuItems: data.menuItems,
-    recentOrders: data.recentOrders,
-    favoriteRestaurants: data.favoriteRestaurants,
-    notifications: data.notifications,
+  useEffect(() => {
+    refreshNotifications();
+  }, [refreshNotifications]);
+
+  const value = useMemo(() => ({
+    userData: user || null,
+    currentVendor,
+    isVendor,
+    stats,
+    menuItems: [],
+    recentOrders: [],
+    favoriteRestaurants: [],
+    notifications,
     loading,
-    updateUserData,
-    updateStats,
+    updateUserData: async () => {},
+    updateStats: (newStats) => setStats(prev => ({ ...prev, ...newStats })),
     markNotificationAsRead,
-  };
+    refreshNotifications,
+  }), [user, currentVendor, isVendor, stats, notifications, loading, refreshNotifications]);
 
   return (
     <DataContext.Provider value={value}>

@@ -18,6 +18,7 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
 
@@ -66,11 +67,12 @@ const StatItem = ({ label, value, icon, color }) => (
 );
 
 // --- Helper: Order Card (Kitchen Ticket Style) ---
-const OrderTicket = ({ order, onUpdateStatus }) => {
+const OrderTicket = ({ order, onUpdateStatus, onScanPickup }) => {
   const getStatusColor = (status) => {
     switch (status) {
       case 'pending': return COLORS_THEME.warning;
       case 'preparing': return COLORS_THEME.aeroBlue;
+      case 'ready': return COLORS_THEME.steelBlue;
       case 'completed': return COLORS_THEME.success;
       default: return COLORS_THEME.grayText;
     }
@@ -129,11 +131,22 @@ const OrderTicket = ({ order, onUpdateStatus }) => {
           {order.status === 'preparing' && (
             <TouchableOpacity
               style={[styles.actionBtn, { backgroundColor: COLORS_THEME.steelBlue }]}
-              onPress={() => onUpdateStatus(order.id, 'completed')}
+              onPress={() => onUpdateStatus(order.id, 'ready')}
               activeOpacity={0.8}
             >
-              <Text style={styles.actionBtnText}>Ready</Text>
+              <Text style={styles.actionBtnText}>Mark Ready</Text>
               <Ionicons name="checkmark-circle" size={16} color="#FFF" />
+            </TouchableOpacity>
+          )}
+
+          {order.status === 'ready' && (
+            <TouchableOpacity
+              style={[styles.actionBtn, { backgroundColor: COLORS_THEME.success }]}
+              onPress={() => onScanPickup(order)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.actionBtnText}>Scan Pickup</Text>
+              <Ionicons name="qr-code-outline" size={16} color="#FFF" />
             </TouchableOpacity>
           )}
 
@@ -149,9 +162,7 @@ const OrderTicket = ({ order, onUpdateStatus }) => {
   );
 };
 
-export default function VendorDashboard() {
-  const [isOpen, setIsOpen] = useState(true);
-  const [isHalted, setIsHalted] = useState(false);
+export default function VendorDashboard({ navigation }) {
   const [dailyIncome, setDailyIncome] = useState(0);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -159,16 +170,20 @@ export default function VendorDashboard() {
   const [doneCount, setDoneCount] = useState(0);
 
 
-  const { user } = useAuth();
-  const vendorId = user?.id;
+  const { user, currentVendor } = useAuth();
+  const vendorId = currentVendor?.id;
   const { colors } = useTheme();
 
   const incomeAnim = useRef(new Animated.Value(0)).current;
   const breathAnim = useRef(new Animated.Value(1)).current;
 
-  useEffect(() => {
-    if (vendorId) fetchVendorOrders();
-  }, [vendorId]);
+  useFocusEffect(
+    React.useCallback(() => {
+      if (vendorId) {
+        fetchVendorOrders();
+      }
+    }, [vendorId])
+  );
 
   useEffect(() => {
     Animated.parallel([
@@ -227,7 +242,8 @@ export default function VendorDashboard() {
         const st = s.toString().trim().toLowerCase();
         if (st.includes("pend")) return "pending";
         if (st.includes("prep") || st.includes("cook") || st.includes("progress")) return "preparing";
-        if (st.includes("complet") || st.includes("done") || st.includes("ready")) return "completed";
+        if (st.includes("ready")) return "ready";
+        if (st.includes("complet") || st.includes("done")) return "completed";
         return "pending";
       };
 
@@ -256,7 +272,10 @@ export default function VendorDashboard() {
             status: status.toLowerCase(),
             time: ist.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true }),
             price: 0,
-            items: []
+            items: [],
+            pickupQrPayload: order.pickupQrPayload || "",
+            pickupCode: order.pickupCode || "",
+            pickupVerifiedAt: order.pickupVerifiedAt || null
           };
         } else {
           if (grouped[orderId].status === "completed" && status !== "completed") {
@@ -264,6 +283,9 @@ export default function VendorDashboard() {
           }
         }
 
+        grouped[orderId].pickupQrPayload = grouped[orderId].pickupQrPayload || order.pickupQrPayload || "";
+        grouped[orderId].pickupCode = grouped[orderId].pickupCode || order.pickupCode || "";
+        grouped[orderId].pickupVerifiedAt = grouped[orderId].pickupVerifiedAt || order.pickupVerifiedAt || null;
         const exists = grouped[orderId].items.find(i => i.name === menuName);
         if (exists) exists.quantity += qty;
         else grouped[orderId].items.push({ name: menuName, quantity: qty });
@@ -278,7 +300,7 @@ export default function VendorDashboard() {
 
       // Active = pending + preparing (for UI)
       const activeOrders = allOrdersArr
-        .filter(o => o.status === "pending" || o.status === "preparing")
+        .filter(o => o.status === "pending" || o.status === "preparing" || o.status === "ready")
         .sort((a, b) => b.id - a.id);
 
       // Completed = only completed
@@ -328,32 +350,6 @@ export default function VendorDashboard() {
     fetchVendorOrders();
   };
 
-  // Mock API for store status
-  const updateStoreStatus = async (status) => {
-    await new Promise(resolve => setTimeout(resolve, 500));
-    return true;
-  };
-
-  const toggleShop = async () => {
-    const newStatus = !isOpen;
-    // Optimistic Update
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.spring);
-    setIsOpen(newStatus);
-    if (!newStatus) setIsHalted(false); // Disable pause if closed
-
-    try {
-      await updateStoreStatus(newStatus);
-    } catch (e) {
-      setIsOpen(!newStatus); // Revert
-      Alert.alert("Error", "Failed to update store status");
-    }
-  };
-
-  const togglePause = () => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.spring);
-    setIsHalted(!isHalted);
-  };
-
   const updateOrderStatus = async (id, newStatus) => {
     try {
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -387,6 +383,8 @@ export default function VendorDashboard() {
   const activeOrders = orders;
   const pendingCount = activeOrders.filter(o => o.status === 'pending').length;
   const preparingCount = activeOrders.filter(o => o.status === 'preparing').length;
+  const readyCount = activeOrders.filter(o => o.status === 'ready').length;
+  const fulfillmentStatus = activeOrders.length > 0 ? "Handling live kitchen traffic" : "Ready for new orders";
 
   return (
     <View style={styles.container}>
@@ -445,17 +443,17 @@ export default function VendorDashboard() {
             <View style={styles.headerTopRow}>
               <View>
                 <Text style={styles.greetingText}>Hello, Chef!</Text>
-                <Text style={styles.storeNameText}>{user?.name || "My Store"}</Text>
+                <Text style={styles.storeNameText}>{currentVendor?.name || user?.name || "My Store"}</Text>
               </View>
               <View style={[
                 styles.statusPill,
                 {
-                  backgroundColor: isOpen ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.2)',
-                  borderColor: isOpen ? COLORS_THEME.success : COLORS_THEME.error
+                  backgroundColor: 'rgba(16, 185, 129, 0.2)',
+                  borderColor: COLORS_THEME.success
                 }
               ]}>
-                <View style={[styles.statusDot, { backgroundColor: isOpen ? COLORS_THEME.success : COLORS_THEME.error }]} />
-                <Text style={[styles.statusText, { color: '#FFFFFF' }]}>{isOpen ? 'ONLINE' : 'OFFLINE'}</Text>
+                <View style={[styles.statusDot, { backgroundColor: COLORS_THEME.success }]} />
+                <Text style={[styles.statusText, { color: '#FFFFFF' }]}>LIVE OPS</Text>
               </View>
             </View>
 
@@ -470,40 +468,24 @@ export default function VendorDashboard() {
 
         {/* 2. Command Center Card */}
         <View style={styles.commandCenter}>
-          {/* Online/Offline Toggle */}
           <View style={styles.switchRow}>
             <View>
-              <Text style={styles.controlTitle}>Accepting Orders</Text>
-              <Text style={styles.controlSub}>
-                {isOpen ? "Store is live" : "Store is currently closed"}
-              </Text>
+              <Text style={styles.controlTitle}>Fulfillment Status</Text>
+              <Text style={styles.controlSub}>{fulfillmentStatus}</Text>
             </View>
-            <TouchableOpacity onPress={toggleShop} activeOpacity={0.8}>
-              <View style={[styles.switchTrack, { backgroundColor: isOpen ? COLORS_THEME.success : '#E5E7EB' }]}>
-                <View style={[styles.switchThumb, { transform: [{ translateX: isOpen ? 24 : 2 }] }]} />
-              </View>
-            </TouchableOpacity>
+            <View style={styles.liveBadge}>
+              <Ionicons name="flash-outline" size={16} color={COLORS_THEME.success} />
+              <Text style={styles.liveBadgeText}>Realtime</Text>
+            </View>
           </View>
 
-          {isOpen && (
-            <>
-              <View style={styles.controlDivider} />
-              {/* Pause Orders Toggle */}
-              <View style={styles.switchRow}>
-                <View>
-                  <Text style={styles.controlTitle}>Pause Orders</Text>
-                  <Text style={styles.controlSub}>
-                    {isHalted ? "New orders are paused" : "Accepting new orders"}
-                  </Text>
-                </View>
-                <TouchableOpacity onPress={togglePause} activeOpacity={0.8}>
-                  <View style={[styles.switchTrack, { backgroundColor: isHalted ? COLORS_THEME.warning : '#E5E7EB' }]}>
-                    <View style={[styles.switchThumb, { transform: [{ translateX: isHalted ? 24 : 2 }] }]} />
-                  </View>
-                </TouchableOpacity>
-              </View>
-            </>
-          )}
+          <View style={styles.controlDivider} />
+          <View style={styles.insightCard}>
+            <Ionicons name="sparkles-outline" size={18} color={COLORS_THEME.warning} />
+            <Text style={styles.insightText}>
+              Order controls are now driven by live order status, not local demo toggles.
+            </Text>
+          </View>
 
           <View style={styles.controlDivider} />
 
@@ -512,6 +494,8 @@ export default function VendorDashboard() {
             <StatItem label="Pending" value={pendingCount} icon="notifications" color={COLORS_THEME.warning} />
             <View style={styles.vertDivider} />
             <StatItem label="Prep" value={preparingCount} icon="flame" color={COLORS_THEME.aeroBlue} />
+            <View style={styles.vertDivider} />
+            <StatItem label="Ready" value={readyCount} icon="qr-code-outline" color={COLORS_THEME.steelBlue} />
             <View style={styles.vertDivider} />
             <StatItem label="Done" value={doneCount} icon="checkmark-done-circle" color={COLORS_THEME.success} />
           </View>
@@ -534,6 +518,7 @@ export default function VendorDashboard() {
                 key={order.id}
                 order={order}
                 onUpdateStatus={updateOrderStatus}
+                onScanPickup={(selectedOrder) => navigation.navigate("VendorPickupScanner", { order: selectedOrder })}
               />
             ))
           ) : (
@@ -543,7 +528,7 @@ export default function VendorDashboard() {
               </View>
               <Text style={styles.emptyTitle}>All Caught Up!</Text>
               <Text style={styles.emptyText}>
-                {isOpen && !isHalted ? "Waiting for new orders..." : "Go online to start receiving orders."}
+                {activeOrders.length === 0 ? "Waiting for new orders..." : "Kitchen load is under control."}
               </Text>
             </View>
           )}
@@ -659,28 +644,39 @@ const styles = StyleSheet.create({
     color: COLORS_THEME.grayText,
     fontFamily: 'Outfit_400Regular',
   },
-  switchTrack: {
-    width: 52,
-    height: 30,
-    borderRadius: 15,
-    padding: 2,
-    justifyContent: 'center',
+  liveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
   },
-  switchThumb: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: '#FFF',
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 2,
-    elevation: 2,
+  liveBadgeText: {
+    color: COLORS_THEME.success,
+    fontSize: 12,
+    fontFamily: 'Outfit_700Bold',
   },
   controlDivider: {
     height: 1,
     marginVertical: 16,
     backgroundColor: '#F3F4F6',
+  },
+  insightCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#FFF7ED',
+    borderRadius: 14,
+    padding: 14,
+  },
+  insightText: {
+    flex: 1,
+    color: COLORS_THEME.darkNavy,
+    fontSize: 13,
+    lineHeight: 18,
+    fontFamily: 'Outfit_500Medium',
   },
 
   // Stats

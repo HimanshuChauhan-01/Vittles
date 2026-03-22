@@ -12,12 +12,12 @@ export default function CartConflictModal() {
         showRestaurantWarning,
         confirmRestaurantChange,
         dismissWarning,
-        cart
+        currentRestaurantName
     } = useCart();
 
     if (!showRestaurantWarning) return null;
 
-    const currentRestaurantName = cart.length > 0 ? cart[0].restaurantName : 'another restaurant';
+    const activeRestaurantName = currentRestaurantName || 'another restaurant';
 
     return (
         <Modal
@@ -38,7 +38,7 @@ export default function CartConflictModal() {
                     <Text style={[styles.title, { color: colors.text }]}>Start a new basket?</Text>
 
                     <Text style={[styles.message, { color: colors.textSecondary }]}>
-                        Your basket contains items from <Text style={{ fontWeight: '700', color: colors.text }}>{currentRestaurantName}</Text>.
+                        Your basket contains items from <Text style={{ fontWeight: '700', color: colors.text }}>{activeRestaurantName}</Text>.
                         Do you want to discard them and add items from the new restaurant?
                     </Text>
 

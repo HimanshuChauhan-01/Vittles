@@ -13,12 +13,14 @@ import {
   Platform,
   UIManager,
   Dimensions,
-  SafeAreaView
+  SafeAreaView,
+  Image
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useAuth } from "../contexts/AuthContext";
-import { getVendorMenu, addMenuItem, updateMenuItemAvailability, deleteMenuItem } from "../api";
+import { getVendorMenu, addMenuItem, updateMenuItemAvailability, deleteMenuItem, importMediaFromUrl } from "../api";
+import { resolveMediaUrl } from "../utils/media";
 
 // --- LAYOUT CONSTANTS ---
 const STATUS_BAR_HEIGHT = Platform.OS === 'ios' ? 48 : StatusBar.currentHeight || 24;
@@ -103,6 +105,10 @@ const MenuItemCard = ({ item, onToggle, onDelete }) => {
           {item.description}
         </Text>
 
+        {!!item.image && (
+          <Image source={{ uri: item.image }} style={styles.cardImage} />
+        )}
+
         <View style={styles.divider} />
 
         <View style={styles.cardFooter}>
@@ -163,15 +169,15 @@ const FormInput = ({ label, value, onChangeText, placeholder, keyboardType, mult
 
 export default function VendorMenu() {
   const [menu, setMenu] = useState([]);
-  const [newItem, setNewItem] = useState({ name: "", price: "", category: "", description: "", isVeg: true });
+  const [newItem, setNewItem] = useState({ name: "", price: "", category: "", description: "", imageUrl: "", isVeg: true });
   const [activeCategory, setActiveCategory] = useState("All");
   const [categories, setCategories] = useState(["All"]);
 
-  const { user } = useAuth();
+  const { currentVendor } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [isFormVisible, setIsFormVisible] = useState(false);
-  const vendorId = user?.id;
+  const vendorId = currentVendor?.id;
 
   // --- Fetch Menu ---
   useEffect(() => {
@@ -190,6 +196,7 @@ export default function VendorMenu() {
           available: item.available === 1 || item.available === true,
           category: item.category || "Uncategorized",
           description: item.description || "No description available",
+          image: resolveMediaUrl(item.image || ""),
           isVeg: item.foodType
             ? item.foodType.toLowerCase() === "veg"
             : (item.isVeg !== undefined ? item.isVeg : true)
@@ -236,6 +243,15 @@ export default function VendorMenu() {
         isVeg: newItem.isVeg
       };
 
+      if (newItem.imageUrl.trim()) {
+        const media = await importMediaFromUrl({
+          imageUrl: newItem.imageUrl.trim(),
+          folder: "menu",
+          entity: newItem.name
+        });
+        payload.image = media.url;
+      }
+
       const response = await addMenuItem(vendorId, payload);
 
       const newLocalItem = {
@@ -244,6 +260,7 @@ export default function VendorMenu() {
         price: response.price || newItem.price,
         category: response.category || itemCategory,
         description: response.description || newItem.description,
+        image: resolveMediaUrl(response.image || payload.image || ""),
         available: true,
         isVeg: response.isVeg !== undefined ? response.isVeg : newItem.isVeg
       };
@@ -252,7 +269,7 @@ export default function VendorMenu() {
       if (!categories.includes(itemCategory)) {
         setCategories(prev => [...prev, itemCategory]);
       }
-      setNewItem({ name: "", price: "", category: "", description: "", isVeg: true });
+      setNewItem({ name: "", price: "", category: "", description: "", imageUrl: "", isVeg: true });
       setIsFormVisible(false);
       Alert.alert("Success", "Item added to menu");
     } catch (error) {
@@ -414,6 +431,15 @@ export default function VendorMenu() {
               label="Description" placeholder="Brief description..." multiline
               value={newItem.description} onChangeText={(t) => setNewItem({ ...newItem, description: t })}
             />
+            <FormInput
+              label="Image URL" placeholder="Paste a JPG, PNG, or WEBP URL"
+              value={newItem.imageUrl} onChangeText={(t) => setNewItem({ ...newItem, imageUrl: t })}
+              keyboardType="url"
+            />
+
+            {!!newItem.imageUrl && (
+              <Image source={{ uri: newItem.imageUrl }} style={styles.formPreviewImage} />
+            )}
 
             <TouchableOpacity
               style={styles.submitBtn} onPress={addItem} disabled={isAdding} activeOpacity={0.9}
@@ -606,6 +632,7 @@ const styles = StyleSheet.create({
   submitBtn: { borderRadius: 12, overflow: 'hidden', marginTop: 8 },
   submitGradient: { flexDirection: 'row', padding: 16, alignItems: 'center', justifyContent: 'center', gap: 8 },
   submitBtnText: { color: '#FFF', fontFamily: 'Outfit_700Bold', fontSize: 16 },
+  formPreviewImage: { width: '100%', height: 160, borderRadius: 12, marginBottom: 16, backgroundColor: '#E5E7EB' },
 
   // --- CATEGORIES ---
   categorySection: { marginBottom: 16 },
@@ -627,6 +654,7 @@ const styles = StyleSheet.create({
   categoryText: { fontSize: 10, color: COLORS_THEME.grayText, fontFamily: 'Outfit_600SemiBold', textTransform: 'uppercase' },
   cardPrice: { fontSize: 16, fontFamily: 'Outfit_700Bold', color: COLORS_THEME.steelBlue },
   cardDesc: { fontSize: 13, lineHeight: 18, color: COLORS_THEME.grayText, marginBottom: 12, fontFamily: 'Outfit_400Regular' },
+  cardImage: { width: '100%', height: 140, borderRadius: 12, marginBottom: 12, backgroundColor: '#E5E7EB' },
   divider: { height: 1, backgroundColor: '#F3F4F6', marginBottom: 12 },
   cardFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   statusBadge: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, gap: 6 },

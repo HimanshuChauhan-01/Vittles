@@ -37,10 +37,10 @@ const ITEM_WIDTH = width; // full-width paging
 const HEIGHT = 180; // fixed to match RestaurantCard
 
 const DUMMY_DATA = [
-  { id: "1", image: one, name: "Special Sushi Set" },
-  { id: "2", image: two, name: "Gourmet Burger" },
-  { id: "3", image: three, name: "Italian Pasta" },
-  { id: "4", image: four, name: "Berry Smoothie" },
+  { id: "1", image: one, name: "Special Sushi Set", subtitle: "Trending pick", description: "Fresh favorites from nearby spots.", ctaLabel: "Get Now" },
+  { id: "2", image: two, name: "Gourmet Burger", subtitle: "Chef's choice", description: "Real comfort food, ready to order.", ctaLabel: "Get Now" },
+  { id: "3", image: three, name: "Italian Pasta", subtitle: "Popular tonight", description: "Handpicked dishes people keep coming back for.", ctaLabel: "Get Now" },
+  { id: "4", image: four, name: "Berry Smoothie", subtitle: "Freshly blended", description: "Perfect for a quick and tasty break.", ctaLabel: "Get Now" },
 ];
 
 // Rich item with subtle parallax + 3D tilt
@@ -181,6 +181,17 @@ const CarouselItem = ({ item, index, scrollX, colors, isDark, onPress }) => {
               ]}
             >
               <View style={styles.textContent}>
+                <Text style={styles.itemEyebrow} numberOfLines={1}>
+                  {item.subtitle || item.category || "Recommended for you"}
+                </Text>
+                <Text style={styles.itemTitle} numberOfLines={2}>
+                  {item.name || "Recommended pick"}
+                </Text>
+                {!!item.description && (
+                  <Text style={styles.itemDescription} numberOfLines={2}>
+                    {item.description}
+                  </Text>
+                )}
                 <TouchableOpacity
                   onPress={() => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
@@ -189,7 +200,7 @@ const CarouselItem = ({ item, index, scrollX, colors, isDark, onPress }) => {
                   activeOpacity={0.8}
                   style={styles.ctaButton}
                 >
-                  <Text style={styles.ctaText}>Get Now</Text>
+                  <Text style={styles.ctaText}>{item.ctaLabel || item.priceLabel || "Get Now"}</Text>
                   <Ionicons name="arrow-forward" size={14} color="#FFF" />
                 </TouchableOpacity>
               </View>
@@ -202,7 +213,7 @@ const CarouselItem = ({ item, index, scrollX, colors, isDark, onPress }) => {
   );
 };
 
-export default function PromoCarousel({ data }) {
+export default function PromoCarousel({ data, fallbackToDummy = false, onItemPress }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const flatListRef = useRef(null);
   const autoScrollTimer = useRef(null);
@@ -210,14 +221,35 @@ export default function PromoCarousel({ data }) {
   const { colors, isDark } = useTheme();
   const navigation = useNavigation();
 
-  // Use passed data if available, otherwise fallback
-  const carouselData = (data && data.length > 0) ? data : DUMMY_DATA;
+  const carouselData = data && data.length > 0
+    ? data
+    : fallbackToDummy
+      ? DUMMY_DATA
+      : [];
+
+  if (!carouselData.length) {
+    return null;
+  }
+
+  const safeDataLength = Math.max(carouselData.length, 1);
 
   // Parallax / tilt animation value (used)
   const scrollX = useRef(new Animated.Value(0)).current;
 
   // --- Navigation Logic ---
   const handleItemPress = (item) => {
+    if (typeof onItemPress === "function") {
+      onItemPress(item);
+    }
+
+    if (item.restaurant && item.vendorData) {
+      navigation.navigate("RestaurantDetails", {
+        restaurant: item.restaurant,
+        vendor: item.vendorData
+      });
+      return;
+    }
+
     // If it has vendorData, it's a real restaurant object from HomeScreen
     if (item.vendorData) {
       navigation.navigate("RestaurantDetails", {
@@ -251,7 +283,8 @@ export default function PromoCarousel({ data }) {
     autoScrollTimer.current = setInterval(() => {
       if (!isInteracting.current && flatListRef.current) {
         setActiveIndex((prevIndex) => {
-          const nextIndex = (prevIndex + 1) % carouselData.length;
+          const normalizedPrevIndex = Math.min(prevIndex, safeDataLength - 1);
+          const nextIndex = (normalizedPrevIndex + 1) % safeDataLength;
           flatListRef.current.scrollToIndex({
             index: nextIndex,
             animated: true,
@@ -260,7 +293,7 @@ export default function PromoCarousel({ data }) {
         });
       }
     }, 4000);
-  }, [carouselData.length]); // depend on data length
+  }, [safeDataLength]);
 
   const stopAutoScroll = () => {
     if (autoScrollTimer.current) {
@@ -273,6 +306,10 @@ export default function PromoCarousel({ data }) {
     startAutoScroll();
     return () => stopAutoScroll();
   }, [startAutoScroll]);
+
+  useEffect(() => {
+    setActiveIndex((prevIndex) => Math.min(prevIndex, safeDataLength - 1));
+  }, [safeDataLength]);
 
   // --- Event Handlers ---
   const onViewableItemsChanged = useRef(({ viewableItems }) => {
@@ -301,9 +338,22 @@ export default function PromoCarousel({ data }) {
 
   const handleDotPress = (index) => {
     stopAutoScroll();
-    flatListRef.current?.scrollToIndex({ index, animated: true });
+    const safeIndex = Math.min(index, safeDataLength - 1);
+    flatListRef.current?.scrollToIndex({ index: safeIndex, animated: true });
+    setActiveIndex(safeIndex);
     startAutoScroll();
   };
+
+  const handleScrollToIndexFailed = useCallback((info) => {
+    const fallbackIndex = Math.min(info.index, safeDataLength - 1);
+    requestAnimationFrame(() => {
+      flatListRef.current?.scrollToOffset({
+        offset: fallbackIndex * ITEM_WIDTH,
+        animated: true,
+      });
+      setActiveIndex(fallbackIndex);
+    });
+  }, [safeDataLength]);
 
   // --- Render ---
   const renderItem = ({ item, index }) => {
@@ -338,6 +388,7 @@ export default function PromoCarousel({ data }) {
         snapToInterval={ITEM_WIDTH}
         contentContainerStyle={styles.flatListContent}
         removeClippedSubviews={false}
+        onScrollToIndexFailed={handleScrollToIndexFailed}
         onScroll={Animated.event(
           [{ nativeEvent: { contentOffset: { x: scrollX } } }],
           { useNativeDriver: true }
@@ -434,6 +485,29 @@ const styles = StyleSheet.create({
   },
   textContent: {
     alignItems: 'flex-start',
+    width: '88%',
+  },
+  itemEyebrow: {
+    color: 'rgba(255,255,255,0.82)',
+    fontSize: 12,
+    fontFamily: 'Outfit_600SemiBold',
+    marginBottom: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
+  itemTitle: {
+    color: '#FFFFFF',
+    fontSize: 24,
+    lineHeight: 28,
+    fontFamily: 'Outfit_800ExtraBold',
+    marginBottom: 6,
+  },
+  itemDescription: {
+    color: 'rgba(255,255,255,0.86)',
+    fontSize: 13,
+    lineHeight: 18,
+    fontFamily: 'Outfit_400Regular',
+    marginBottom: 10,
   },
   ctaButton: {
     flexDirection: 'row',

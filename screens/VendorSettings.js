@@ -12,12 +12,17 @@ import {
   Animated,
   Platform,
   UIManager,
-  Dimensions
+  Dimensions,
+  Image,
+  Modal,
+  FlatList
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../contexts/ThemeContext";
 import { useAuth } from "../contexts/AuthContext";
+import { getInstitutions, getVendorById, importMediaFromUrl, updateVendor } from "../api";
+import { resolveMediaUrl } from "../utils/media";
 
 const { width } = Dimensions.get('window');
 
@@ -77,7 +82,7 @@ const SettingsInput = ({ label, value, onChangeText, placeholder, keyboardType, 
 );
 
 export default function VendorSettings({ navigation }) {
-  const { user } = useAuth();
+  const { currentVendor, refreshCurrentVendor, refreshVendors } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -87,8 +92,12 @@ export default function VendorSettings({ navigation }) {
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [cuisine, setCuisine] = useState("");
-  // REMOVED: deliveryFee and isOpen state variables
+  const [vendorEmail, setVendorEmail] = useState("");
+  const [logoSourceUrl, setLogoSourceUrl] = useState("");
   const [avatarUri, setAvatarUri] = useState(null);
+  const [isImportingLogo, setIsImportingLogo] = useState(false);
+  const [institutions, setInstitutions] = useState([]);
+  const [institutionModalVisible, setInstitutionModalVisible] = useState(false);
 
   // subtle entrance animation
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -102,18 +111,31 @@ export default function VendorSettings({ navigation }) {
   }, []);
 
   useEffect(() => {
+    const loadInstitutions = async () => {
+      try {
+        const data = await getInstitutions();
+        setInstitutions(Array.isArray(data) ? data : []);
+      } catch (error) {
+        console.warn("Failed to load institutions", error);
+      }
+    };
+    loadInstitutions();
+  }, []);
+
+  useEffect(() => {
     let mounted = true;
     async function load() {
       setLoading(true);
       try {
-        const settings = await fetchVendorSettings(user?.id);
+        const settings = await fetchVendorSettings(currentVendor?.id);
         if (!mounted) return;
         setRestaurantName(settings.restaurantName || "");
         setPhone(settings.phone || "");
         setAddress(settings.address || "");
         setCuisine(settings.cuisine || "");
+        setVendorEmail(settings.vendorEmail || "");
         // REMOVED: deliveryFee and isOpen setters
-        setAvatarUri(settings.avatarUri || null);
+        setAvatarUri(resolveMediaUrl(settings.avatarUri || null));
       } catch (err) {
         console.warn("Failed to load vendor settings", err);
         Alert.alert("Error", "Unable to load settings.");
@@ -123,23 +145,44 @@ export default function VendorSettings({ navigation }) {
     }
     load();
     return () => { mounted = false; };
-  }, [user]);
+  }, [currentVendor?.id]);
 
   // Mock API
   async function fetchVendorSettings(identifier) {
-    await new Promise((r) => setTimeout(r, 300));
+    if (!identifier) {
+      return {
+        restaurantName: "",
+        phone: "",
+        address: "",
+        cuisine: "",
+        vendorEmail: "",
+        avatarUri: null,
+      };
+    }
+    const vendor = await getVendorById(identifier);
     return {
-      restaurantName: user?.restaurantName || "My Restaurant",
-      phone: "9876543210",
-      address: "Block A, Food Court, City",
-      cuisine: "North Indian, Chinese",
-      avatarUri: null,
+      restaurantName: vendor?.name || "",
+      phone: vendor?.contactNumber || "",
+      address: vendor?.university || "",
+      cuisine: vendor?.cuisine || "",
+      vendorEmail: vendor?.vendorEmail || "",
+      avatarUri: resolveMediaUrl(vendor?.image || null),
     };
   }
 
   async function saveVendorSettingsApi(payload) {
-    await new Promise((r) => setTimeout(r, 800));
-    return { ok: true, data: payload };
+    if (!currentVendor?.id) {
+      throw new Error("Vendor account not found");
+    }
+    const data = await updateVendor(currentVendor.id, {
+      name: payload.restaurantName,
+      contactNumber: payload.phone,
+      university: payload.address,
+      cuisine: payload.cuisine,
+      vendorEmail: payload.vendorEmail,
+      image: payload.avatarUri || "",
+    });
+    return { ok: true, data };
   }
 
   const validate = () => {
@@ -149,6 +192,10 @@ export default function VendorSettings({ navigation }) {
     }
     if (phone && !/^\d{7,15}$/.test(phone.replace(/\s+/g, ""))) {
       Alert.alert("Validation", "Phone must be digits (7-15 chars).");
+      return false;
+    }
+    if (!vendorEmail.trim()) {
+      Alert.alert("Validation", "Vendor email is required.");
       return false;
     }
     // REMOVED: deliveryFee validation
@@ -163,12 +210,14 @@ export default function VendorSettings({ navigation }) {
       phone: phone.trim(),
       address: address.trim(),
       cuisine: cuisine.trim(),
+      vendorEmail: vendorEmail.trim().toLowerCase(),
       // REMOVED: deliveryFee and isOpen from payload
       avatarUri,
     };
     try {
       const res = await saveVendorSettingsApi(payload);
       if (!res || res.ok === false) throw new Error("save failed");
+      await Promise.all([refreshCurrentVendor(), refreshVendors()]);
       Alert.alert("Saved", "Settings updated successfully.");
       navigation.goBack();
     } catch (err) {
@@ -179,8 +228,30 @@ export default function VendorSettings({ navigation }) {
     }
   };
 
-  const handlePickAvatar = () => {
-    Alert.alert("Image Upload", "This would open the image picker.");
+  const handleImportLogo = async () => {
+    if (!logoSourceUrl.trim()) {
+      Alert.alert("Logo URL", "Paste an image URL first.");
+      return;
+    }
+
+    try {
+      setIsImportingLogo(true);
+      const media = await importMediaFromUrl({
+        imageUrl: logoSourceUrl.trim(),
+        folder: "vendors",
+        entity: restaurantName || currentVendor?.name || "vendor-logo"
+      });
+      setAvatarUri(resolveMediaUrl(media.url));
+      setLogoSourceUrl("");
+      Alert.alert("Logo Saved", "Your logo is now stored by Vittles.");
+    } catch (error) {
+      Alert.alert(
+        "Import failed",
+        error?.response?.data?.message || "Please check the image URL and try again."
+      );
+    } finally {
+      setIsImportingLogo(false);
+    }
   };
 
   return (
@@ -212,14 +283,11 @@ export default function VendorSettings({ navigation }) {
           <View style={styles.avatarSection}>
             <TouchableOpacity
               style={styles.avatarContainer}
-              onPress={handlePickAvatar}
+              onPress={handleImportLogo}
               activeOpacity={0.8}
             >
               {avatarUri ? (
-                // <Image source={{ uri: avatarUri }} style={styles.avatarImage} />
-                <View style={styles.placeholderAvatar}>
-                  <Ionicons name="restaurant" size={40} color={COLORS_THEME.steelBlue} />
-                </View>
+                <Image source={{ uri: avatarUri }} style={styles.avatarImage} />
               ) : (
                 <View style={styles.placeholderAvatar}>
                   <Ionicons name="camera" size={32} color={COLORS_THEME.steelBlue} />
@@ -230,6 +298,27 @@ export default function VendorSettings({ navigation }) {
                 <Ionicons name="pencil" size={12} color="#FFF" />
               </View>
             </TouchableOpacity>
+            <View style={styles.logoTools}>
+              <SettingsInput
+                label="Logo Image URL"
+                icon="image-outline"
+                placeholder="Paste a JPG, PNG, or WEBP URL"
+                value={logoSourceUrl}
+                onChangeText={setLogoSourceUrl}
+                keyboardType="url"
+              />
+              <TouchableOpacity
+                style={[styles.importButton, { opacity: isImportingLogo ? 0.7 : 1 }]}
+                onPress={handleImportLogo}
+                disabled={isImportingLogo}
+              >
+                {isImportingLogo ? (
+                  <ActivityIndicator color="#FFF" size="small" />
+                ) : (
+                  <Text style={styles.importButtonText}>Store Logo In App</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
 
           {loading ? (
@@ -256,14 +345,25 @@ export default function VendorSettings({ navigation }) {
                   onChangeText={setPhone}
                   keyboardType="phone-pad"
                 />
-                <SettingsInput
-                  label="Address"
-                  icon="location-outline"
-                  placeholder="Street, city, area details"
-                  value={address}
-                  onChangeText={setAddress}
-                  multiline
-                />
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>College or University</Text>
+                  <TouchableOpacity
+                    style={styles.selectorInput}
+                    activeOpacity={0.85}
+                    onPress={() => setInstitutionModalVisible(true)}
+                  >
+                    <Ionicons
+                      name="location-outline"
+                      size={20}
+                      color={COLORS_THEME.steelBlue}
+                      style={{ marginRight: 12 }}
+                    />
+                    <Text style={[styles.selectorText, !address && styles.selectorPlaceholder]} numberOfLines={1}>
+                      {address || "Select the campus where this vendor operates"}
+                    </Text>
+                    <Ionicons name="chevron-down" size={18} color={COLORS_THEME.grayText} />
+                  </TouchableOpacity>
+                </View>
               </View>
 
               {/* Operations */}
@@ -275,6 +375,14 @@ export default function VendorSettings({ navigation }) {
                   placeholder="e.g. Italian, Chinese"
                   value={cuisine}
                   onChangeText={setCuisine}
+                />
+                <SettingsInput
+                  label="Vendor Email"
+                  icon="mail-outline"
+                  placeholder="e.g. yourbrand@gmail.com"
+                  value={vendorEmail}
+                  onChangeText={setVendorEmail}
+                  keyboardType="email-address"
                 />
                 {/* REMOVED: Delivery Fee Input */}
                 {/* REMOVED: Store Visibility Switch */}
@@ -313,6 +421,43 @@ export default function VendorSettings({ navigation }) {
         </Animated.View>
         <View style={{ height: 40 }} />
       </ScrollView>
+      <Modal
+        visible={institutionModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setInstitutionModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Choose campus</Text>
+              <TouchableOpacity onPress={() => setInstitutionModalVisible(false)}>
+                <Ionicons name="close" size={24} color={COLORS_THEME.darkNavy} />
+              </TouchableOpacity>
+            </View>
+            <FlatList
+              data={institutions}
+              keyExtractor={(item) => item}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[styles.institutionRow, address === item && styles.institutionRowActive]}
+                  onPress={() => {
+                    setAddress(item);
+                    setInstitutionModalVisible(false);
+                  }}
+                >
+                  <Text style={[styles.institutionText, address === item && styles.institutionTextActive]}>
+                    {item}
+                  </Text>
+                  {address === item ? (
+                    <Ionicons name="checkmark-circle" size={20} color={COLORS_THEME.steelBlue} />
+                  ) : null}
+                </TouchableOpacity>
+              )}
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -385,6 +530,14 @@ const styles = StyleSheet.create({
     borderWidth: 4,
     borderColor: COLORS_THEME.white,
   },
+  avatarImage: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    borderWidth: 4,
+    borderColor: COLORS_THEME.white,
+    backgroundColor: COLORS_THEME.white,
+  },
   addPhotoText: {
     fontSize: 10,
     fontFamily: 'Outfit_600SemiBold',
@@ -403,6 +556,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 2,
     borderColor: COLORS_THEME.white,
+  },
+  logoTools: {
+    width: '100%',
+    marginTop: 16,
+  },
+  importButton: {
+    backgroundColor: COLORS_THEME.steelBlue,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  importButtonText: {
+    color: '#FFF',
+    fontFamily: 'Outfit_700Bold',
+    fontSize: 13,
   },
 
   // Form
@@ -455,6 +624,25 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
     fontFamily: 'Outfit_400Regular',
   },
+  selectorInput: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: COLORS_THEME.border,
+    backgroundColor: COLORS_THEME.inputBg,
+    paddingHorizontal: 12,
+    minHeight: 50,
+  },
+  selectorText: {
+    flex: 1,
+    fontSize: 15,
+    color: COLORS_THEME.darkNavy,
+    fontFamily: 'Outfit_400Regular',
+  },
+  selectorPlaceholder: {
+    color: COLORS_THEME.grayText,
+  },
   // REMOVED: switchRow, switchLabel, switchSub styles
 
   // Buttons
@@ -497,5 +685,54 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontFamily: 'Outfit_700Bold',
     fontSize: 14,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    maxHeight: '75%',
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 28,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  modalTitle: {
+    color: COLORS_THEME.darkNavy,
+    fontSize: 20,
+    fontFamily: 'Outfit_700Bold',
+  },
+  institutionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  institutionRowActive: {
+    backgroundColor: '#EEF2FF',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+  },
+  institutionText: {
+    flex: 1,
+    color: COLORS_THEME.darkNavy,
+    fontSize: 14,
+    fontFamily: 'Outfit_500Medium',
+    marginRight: 12,
+  },
+  institutionTextActive: {
+    color: COLORS_THEME.steelBlue,
+    fontFamily: 'Outfit_700Bold',
   },
 });

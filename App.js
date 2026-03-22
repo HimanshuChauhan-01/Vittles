@@ -30,6 +30,7 @@ import HomeStack from "./navigation/HomeStack";
 import ProfileStack from "./navigation/ProfileStack";
 import LoginScreen from "./screens/LoginScreen";
 import SignupScreen from "./screens/SignupScreen";
+import SignupOtpScreen from "./screens/SignupOtpScreen";
 import AlertsScreen from "./screens/AlertsScreen";
 import CartConflictModal from "./components/CartConflictModal";
 import CartScreen from "./screens/CartScreen";
@@ -37,6 +38,7 @@ import VendorMenu from "./screens/VendorMenu";
 import VendorDashboard from "./screens/VendorDashboard";
 import CheckoutScreen from "./screens/CheckoutScreen";
 import ForgotPasswordScreen from "./screens/ForgotPassword";
+import ForgotPasswordOtpScreen from "./screens/ForgotPasswordOtpScreen";
 import VendorProfileStack from "./navigation/VendorProfileStack";
 import RazorpayScreen from "./screens/RazorpayScreen"; // ✅ ADDED IMPORT
 import RestaurantDetails from "./screens/RestaurantDetails";
@@ -255,7 +257,9 @@ const RootNavigator = () => {
         <>
           <Stack.Screen name="Login" component={LoginScreen} />
           <Stack.Screen name="Signup" component={SignupScreen} />
+          <Stack.Screen name="SignupOtp" component={SignupOtpScreen} />
           <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+          <Stack.Screen name="ForgotPasswordOtp" component={ForgotPasswordOtpScreen} />
         </>
       )}
     </Stack.Navigator>

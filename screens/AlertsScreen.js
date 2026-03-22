@@ -16,73 +16,60 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useTheme } from "../contexts/ThemeContext";
-import AsyncStorage from "@react-native-async-storage/async-storage"; // ✅ NEW
-
-// 👇 import notification APIs from api.js (root)
 import {
   getNotifications,
+  getVendorNotifications,
   markNotificationRead,
   deleteNotificationApi,
   clearAllNotifications,
+  clearAllVendorNotifications,
 } from "../api";
 import { commonStyles } from "../styles/common";
+import { useData } from "../contexts/DataContext";
+import { useAuth } from "../contexts/AuthContext";
 
-const { width } = Dimensions.get('window');
+const { width } = Dimensions.get("window");
 
-// --- PALETTE CONSTANTS (Aero Blue Theme) ---
 const COLORS = {
-  aeroBlue: "#007AFF", // Updated to Bright Blue
-  steelBlue: "#0056B3", // Updated to Deep Blue
-  darkNavy: "#004494",  // Updated to Darker Blue
-  aeroBlueLight: "rgba(0, 122, 255, 0.15)", // Updated Light Blue
+  aeroBlue: "#007AFF",
+  steelBlue: "#0056B3",
+  darkNavy: "#004494",
+  aeroBlueLight: "rgba(0, 122, 255, 0.15)",
   white: "#FFFFFF",
   grayText: "#6B7280",
   background: "#F9FAFB",
   error: "#EF4444",
 };
 
-// Enable LayoutAnimation
-if (Platform.OS === 'android') {
+if (Platform.OS === "android") {
   if (UIManager.setLayoutAnimationEnabledExperimental) {
     UIManager.setLayoutAnimationEnabledExperimental(true);
   }
 }
 
-export default function AlertsScreen({ navigation }) {
+export default function AlertsScreen() {
+  const { refreshNotifications } = useData();
+  const { user, isVendor, currentVendor } = useAuth();
   const [alerts, setAlerts] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [userId, setUserId] = useState(null);       // ✅ NEW: dynamic userId
   const { colors } = useTheme();
 
-  // ✅ Load userId from AsyncStorage (no hard-coding)
-  useEffect(() => {
-    const loadUserId = async () => {
-      try {
-        const stored = await AsyncStorage.getItem("userId");
-        if (stored) {
-          setUserId(Number(stored)); // or keep as string if your backend expects string
-        } else {
-          console.log("No userId found in AsyncStorage");
-        }
-      } catch (e) {
-        console.log("Error loading userId:", e);
-      }
-    };
-
-    loadUserId();
-  }, []);
-
+  const notificationOwnerId = isVendor ? currentVendor?.id : user?.id;
   const unreadCount = alerts.filter((alert) => !alert.read).length;
 
   const loadNotifications = useCallback(async () => {
-    if (!userId) {
-      // userId not ready yet, don't call API
+    if (!notificationOwnerId) {
+      setAlerts([]);
+      setLoading(false);
+      setRefreshing(false);
       return;
     }
 
     try {
-      const data = await getNotifications(userId);
+      const data = isVendor
+        ? await getVendorNotifications(notificationOwnerId)
+        : await getNotifications(notificationOwnerId);
 
       const mapped = data.map((n) => ({
         id: n.id?.toString(),
@@ -92,14 +79,14 @@ export default function AlertsScreen({ navigation }) {
         read: n.read ?? false,
       }));
       setAlerts(mapped);
+      refreshNotifications();
     } catch (error) {
       console.log("Error loading notifications:", error);
-      // ❌ remove fake demo data – we only want real backend data
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [userId]);
+  }, [isVendor, notificationOwnerId, refreshNotifications]);
 
   useEffect(() => {
     loadNotifications();
@@ -143,13 +130,17 @@ export default function AlertsScreen({ navigation }) {
           onPress: async () => {
             LayoutAnimation.configureNext(LayoutAnimation.Presets.spring);
             try {
-              if (userId) {
-                await clearAllNotifications(userId);
+              if (notificationOwnerId) {
+                if (isVendor) {
+                  await clearAllVendorNotifications(notificationOwnerId);
+                } else {
+                  await clearAllNotifications(notificationOwnerId);
+                }
               }
               setAlerts([]);
             } catch (error) {
               console.log("Error clearing alerts:", error);
-              setAlerts([]); // Optimistic clear
+              setAlerts([]);
             }
           }
         }
@@ -169,7 +160,7 @@ export default function AlertsScreen({ navigation }) {
       setAlerts((prev) => prev.filter((alert) => alert.id !== id));
     } catch (error) {
       console.log("Error deleting notification:", error);
-      setAlerts((prev) => prev.filter((alert) => alert.id !== id)); // Optimistic delete
+      setAlerts((prev) => prev.filter((alert) => alert.id !== id));
     }
   };
 
@@ -183,13 +174,11 @@ export default function AlertsScreen({ navigation }) {
       activeOpacity={0.7}
     >
       <View style={styles.cardInner}>
-        {/* Unread Indicator */}
         <View style={styles.statusCol}>
           {!item.read && <View style={styles.unreadDot} />}
         </View>
 
-        {/* Icon */}
-        <View style={[styles.iconContainer, { backgroundColor: item.read ? '#F3F4F6' : COLORS.aeroBlueLight }]}>
+        <View style={[styles.iconContainer, { backgroundColor: item.read ? "#F3F4F6" : COLORS.aeroBlueLight }]}>
           <Ionicons
             name={item.read ? "notifications-outline" : "notifications"}
             size={22}
@@ -197,7 +186,6 @@ export default function AlertsScreen({ navigation }) {
           />
         </View>
 
-        {/* Text Content */}
         <View style={styles.alertContent}>
           <Text style={[styles.alertTitle, { color: item.read ? COLORS.grayText : COLORS.darkNavy }]}>
             {item.title}
@@ -207,7 +195,6 @@ export default function AlertsScreen({ navigation }) {
           </Text>
         </View>
 
-        {/* Delete Button */}
         <TouchableOpacity
           onPress={() => handleDeleteSingle(item.id)}
           style={styles.closeButton}
@@ -272,7 +259,6 @@ export default function AlertsScreen({ navigation }) {
         </View>
       </LinearGradient>
 
-      {/* --- Content --- */}
       <View style={styles.contentContainer}>
         {loading ? (
           <View style={styles.loadingState}>
@@ -300,7 +286,6 @@ export default function AlertsScreen({ navigation }) {
         )}
       </View>
 
-      {/* Floating Clear Button */}
       {alerts.length > 0 && (
         <TouchableOpacity
           style={styles.fab}
@@ -308,7 +293,7 @@ export default function AlertsScreen({ navigation }) {
           activeOpacity={0.9}
         >
           <LinearGradient
-            colors={[COLORS.error, '#B91C1C']}
+            colors={[COLORS.error, "#B91C1C"]}
             style={styles.fabGradient}
           >
             <Ionicons name="trash-outline" size={22} color="#ffffff" />
@@ -319,7 +304,6 @@ export default function AlertsScreen({ navigation }) {
   );
 }
 
-// Helper
 function formatTimeAgo(dateString) {
   if (!dateString) return "Just now";
   const date = new Date(dateString);
@@ -338,10 +322,10 @@ function formatTimeAgo(dateString) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: "#F3F4F6",
   },
   header: {
-    paddingTop: Platform.OS === 'ios' ? 60 : 50,
+    paddingTop: Platform.OS === "ios" ? 60 : 50,
     paddingBottom: 30,
     paddingHorizontal: 20,
     borderBottomLeftRadius: 30,
@@ -359,33 +343,33 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 12,
   },
   headerIconCircle: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#FFF',
-    justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: "#FFF",
+    justifyContent: "center",
+    alignItems: "center",
   },
   headerTitle: {
     fontSize: 22,
-    fontFamily: 'Outfit_800ExtraBold',
+    fontFamily: "Outfit_800ExtraBold",
     color: "#FFF",
     letterSpacing: 0.5,
   },
   headerSubtitle: {
     fontSize: 13,
     color: "rgba(255,255,255,0.8)",
-    fontFamily: 'Outfit_500Medium',
+    fontFamily: "Outfit_500Medium",
   },
   markReadBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(255,255,255,0.2)",
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 20,
@@ -393,10 +377,9 @@ const styles = StyleSheet.create({
   },
   markReadText: {
     fontSize: 12,
-    fontFamily: 'Outfit_700Bold',
+    fontFamily: "Outfit_700Bold",
     color: "#FFF",
   },
-
   contentContainer: {
     flex: 1,
     marginTop: -24,
@@ -408,16 +391,15 @@ const styles = StyleSheet.create({
   },
   loadingState: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
     paddingTop: 60,
   },
-
   alertCard: {
     ...commonStyles.card,
-    padding: 0, // Reset padding as inner content has handling
+    padding: 0,
     marginBottom: 12,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   cardInner: {
     flexDirection: "row",
@@ -426,8 +408,8 @@ const styles = StyleSheet.create({
   },
   statusCol: {
     width: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     marginRight: 4,
   },
   unreadDot: {
@@ -446,17 +428,17 @@ const styles = StyleSheet.create({
   },
   alertContent: {
     flex: 1,
-    justifyContent: 'center',
+    justifyContent: "center",
   },
   alertTitle: {
     fontSize: 15,
-    fontFamily: 'Outfit_700Bold',
+    fontFamily: "Outfit_700Bold",
     marginBottom: 4,
   },
   alertTime: {
     fontSize: 12,
     color: "#9CA3AF",
-    fontFamily: 'Outfit_500Medium',
+    fontFamily: "Outfit_500Medium",
   },
   closeButton: {
     padding: 4,
@@ -474,7 +456,7 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 20,
-    fontFamily: 'Outfit_800ExtraBold',
+    fontFamily: "Outfit_800ExtraBold",
     color: COLORS.darkNavy,
     marginBottom: 8,
   },
@@ -483,7 +465,7 @@ const styles = StyleSheet.create({
     color: COLORS.grayText,
     textAlign: "center",
     lineHeight: 22,
-    fontFamily: 'Outfit_400Regular',
+    fontFamily: "Outfit_400Regular",
   },
   fab: {
     position: "absolute",
@@ -500,7 +482,7 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: "center",
+    alignItems: "center",
   },
 });

@@ -19,6 +19,8 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import CustomHeader from "../components/CustomHeader";
+import { deleteReview as deleteReviewApi, getMyReviews } from "../api";
+import { useAuth } from "../contexts/AuthContext";
 
 // --- CONFIGURATION ---
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -50,6 +52,7 @@ const FILTERS = ["All", "5 Stars", "High Rated", "Low Rated"];
 export default function MyReviewsScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
 
   // --- STATE: Initialize with Empty Array ---
   const [reviews, setReviews] = useState([]);
@@ -60,9 +63,33 @@ export default function MyReviewsScreen() {
 
   // --- API SIMULATION (Place your real fetch here) ---
   useEffect(() => {
-    // Example of where to fetch data:
-    // fetchMyReviews().then(data => setReviews(data));
-  }, []);
+    const loadReviews = async () => {
+      const customerId = user?.id || user?.userId || user?._id;
+      if (!customerId) {
+        return;
+      }
+
+      try {
+        const data = await getMyReviews(customerId);
+        setReviews(
+          data.map((item) => ({
+            id: item.id,
+            orderId: item.orderId,
+            restaurant: item.vendorName,
+            category: "Recent order",
+            avgCost: `${item.rating}.0 stars`,
+            rating: item.rating,
+            date: new Date(item.createdAt).toLocaleDateString(),
+            comment: item.comment || ""
+          }))
+        );
+      } catch (error) {
+        Alert.alert("Could not load reviews", error?.response?.data?.message || "Please try again later.");
+      }
+    };
+
+    loadReviews();
+  }, [user?.id, user?.userId, user?._id]);
 
   // --- ANIMATION INTERPOLATION ---
   const headerTranslateY = scrollY.interpolate({
@@ -112,7 +139,13 @@ export default function MyReviewsScreen() {
       {
         text: "Delete",
         style: "destructive",
-        onPress: () => {
+        onPress: async () => {
+          try {
+            await deleteReviewApi(id);
+          } catch (error) {
+            Alert.alert("Could not delete review", error?.response?.data?.message || "Please try again later.");
+            return;
+          }
           LayoutAnimation.configureNext(LayoutAnimation.Presets.spring);
           setReviews(prev => prev.filter(r => r.id !== id));
         }
@@ -317,12 +350,16 @@ const ReviewItem = ({ item, index, onDelete }) => {
       </View>
 
       <View style={styles.cardFooter}>
-        <Text style={styles.dateText}>Visited {item.date}</Text>
+        <Text style={styles.dateText}>Rated on {item.date}</Text>
         <TouchableOpacity onPress={onDelete} style={styles.deleteBtn}>
           <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
           <Text style={styles.deleteText}>Delete</Text>
         </TouchableOpacity>
       </View>
+
+      {!!item.comment && (
+        <Text style={styles.commentText}>{item.comment}</Text>
+      )}
     </Animated.View>
   );
 };
@@ -429,6 +466,7 @@ const styles = StyleSheet.create({
   dateText: { fontSize: 12, color: COLORS.textSub, fontStyle: 'italic', fontFamily: 'Outfit_400Regular' },
   deleteBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, opacity: 0.8 },
   deleteText: { fontSize: 12, color: COLORS.danger, fontFamily: 'Outfit_600SemiBold' },
+  commentText: { marginTop: 12, color: COLORS.textMain, fontSize: 13, lineHeight: 18, fontFamily: 'Outfit_400Regular' },
 
   // --- EMPTY STATE ---
   emptyContainer: { alignItems: 'center', marginTop: 40, opacity: 0.8, paddingHorizontal: 20 },
